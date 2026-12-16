@@ -1,6 +1,7 @@
 HELP.md
 target/
 .maven-cache/
+.secrets/
 .env
 .env.*
 !.env.example

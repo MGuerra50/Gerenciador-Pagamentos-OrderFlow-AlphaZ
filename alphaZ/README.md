@@ -2,11 +2,11 @@
 
 API de pedidos e pagamentos simulados para aprendizado e portfólio. A V1 será um monólito modular em Spring Boot com PostgreSQL. O roteiro completo está em [ETAPAS-V1.txt](../ETAPAS-V1.txt).
 
-## Base atual — etapa 3
+## Base atual — etapa 4
 
 Java 25, Spring Boot 4.2.0 e Maven 3.10.2 pelo Wrapper. O ambiente verificado usa Oracle JDK 25.0.2. As bibliotecas de produção e teste usam as versões gerenciadas pelo Spring Boot.
 
-Dependências atuais: Web MVC para HTTP/JSON, DevTools, Web MVC Test, JPA/Hibernate, driver PostgreSQL, Flyway, Bean Validation, Spring Security Crypto e springdoc-openapi. Cadastro de clientes está implementado. JWT e autorização serão adicionados na etapa 4; não há administrador criado automaticamente.
+Dependências atuais: Web MVC, DevTools, Web MVC Test, JPA/Hibernate, PostgreSQL, Flyway, Bean Validation, Spring Security, Security OAuth2 Resource Server e springdoc-openapi. Cadastro, login JWT e consulta da própria conta estão implementados; não há credencial administrativa padrão.
 
 Persistência verificada com PostgreSQL 18.7, Hibernate 7.4.15.Final, Flyway 12.11.0 e driver JDBC 42.7.14, sem sobrescrever versões gerenciadas pelo Boot. O Docker Engine 29.1.3 e o Compose 5.0.0 já estão disponíveis no Ubuntu/WSL desta máquina.
 
@@ -21,6 +21,19 @@ if (-not (Test-Path .env)) { Copy-Item .env.example .env }
 ```
 
 O Compose e o Spring leem esse arquivo. Use valores simples, sem aspas, comandos de shell, barras invertidas ou referências a outras variáveis; a senha gerada usa caracteres hexadecimais. Variáveis de ambiente do processo têm precedência sobre os valores locais. O arquivo `.env` é ignorado pelo Git; `.env.example` pode ser versionado.
+
+O par RSA local desta máquina já está em `.secrets`, também ignorada pelo Git. Em um clone novo, gere o par uma vez, sem sobrescrever chaves existentes:
+
+```powershell
+if ((Test-Path .secrets/jwt-private.pem) -or (Test-Path .secrets/jwt-public.pem)) { throw 'Já existe parte ou todo o par de chaves; confira antes de gerar outro.' }
+New-Item -ItemType Directory -Path .secrets -Force | Out-Null
+wsl -d Ubuntu -- openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 -out .secrets/jwt-private.pem
+if ($LASTEXITCODE -ne 0) { throw 'Falha gerando chave privada.' }
+wsl -d Ubuntu -- openssl pkey -in .secrets/jwt-private.pem -pubout -out .secrets/jwt-public.pem
+if ($LASTEXITCODE -ne 0) { throw 'Falha exportando chave pública.' }
+```
+
+Proteja o acesso à chave privada e não a copie para o repositório ou imagens. A aplicação exige um par compatível com ao menos 2048 bits. Caminhos podem ser configurados com `JWT_PRIVATE_KEY` e `JWT_PUBLIC_KEY`, usando recursos como `file:/caminho/chave.pem`. Execute a aplicação a partir de `alphaZ`; na IDE, configure esse diretório ou informe caminhos absolutos.
 
 No primeiro terminal, mantenha o banco em execução pelo Docker do WSL:
 
@@ -48,9 +61,9 @@ Para executar o JAR gerado pelo build:
 java -jar .\target\orderflow-0.0.1-SNAPSHOT.jar
 ```
 
-O servidor usa a porta 8080 por padrão. Cadastro está em `POST /api/v1/users`; `/` continua retornando 404. Se a porta estiver ocupada, execute o JAR com `--server.port=8081` e ajuste as URLs dos exemplos.
+O servidor usa a porta 8080 por padrão. Cadastro está em `POST /api/v1/users`, login em `POST /api/v1/auth/login` e própria conta em `GET /api/v1/users/me`. Rotas sem política explícita são negadas, inclusive `/`. Se a porta estiver ocupada, execute o JAR com `--server.port=8081` e ajuste as URLs dos exemplos.
 
-O build exige PostgreSQL ativo e as credenciais locais. `connectsToPostgres` verifica conexão, produto e schema `orderflow_test`. Os testes mutáveis de cadastro usam um schema aleatório próprio, verificam seu nome antes de limpar usuários e o removem ao final. Exercitam HTTP com MockMvc, regras e persistência real, incluindo concorrência. Ainda compartilham servidor/usuário com desenvolvimento; uma interrupção pode deixar um schema temporário. Testcontainers está previsto para automatizar provisionamento e descarte. A validação por socket HTTP do JAR também foi realizada separadamente.
+O build exige PostgreSQL ativo e as credenciais locais. `connectsToPostgres` verifica conexão, produto e schema `orderflow_test`. Testes mutáveis de cadastro/autenticação usam schemas aleatórios, verificam seu nome antes de limpar usuários e os removem ao final. As chaves de teste são geradas temporariamente, sem depender de `.secrets`. Exercitam filtros, HTTP com MockMvc, regras e persistência real, incluindo concorrência. Ainda compartilham servidor/usuário com desenvolvimento; uma interrupção pode deixar schema temporário. Testcontainers continua previsto. A validação por socket HTTP do JAR também foi realizada separadamente.
 
 O Mockito já vem pelo starter de testes. O Maven Dependency Plugin localiza seu JAR e o Surefire inicia a JVM dos testes com esse agente, evitando o carregamento dinâmico que apresentou erro neste ambiente. A configuração vale para testes executados pelo Maven; uma IDE que use seu próprio executor precisará de configuração equivalente se apresentar o mesmo problema.
 
@@ -75,7 +88,7 @@ O pacote raiz é `com.alphaz.orderflow`. Os módulos serão criados à medida qu
 
 As escolhas de versões e dependências estão no [ADR 0002](docs/adr/0002-stack-inicial.md). Decisões serão revisitadas diante de requisitos e evidências, preservando o histórico nos ADRs.
 
-Persistência e ambiente local estão no [ADR 0003](docs/adr/0003-postgresql-docker-e-migracoes.md); cadastro, unicidade e hash de senha no [ADR 0004](docs/adr/0004-cadastro-e-protecao-de-senhas.md). Concorrência de estoque, idempotência de compra e simulação financeira serão implementadas nas etapas planejadas. Esta base não representa um sistema comercial pronto.
+Persistência está no [ADR 0003](docs/adr/0003-postgresql-docker-e-migracoes.md); cadastro no [ADR 0004](docs/adr/0004-cadastro-e-protecao-de-senhas.md); JWT, permissões e provisionamento no [ADR 0005](docs/adr/0005-autenticacao-jwt-e-primeiro-administrador.md). Concorrência de estoque, idempotência de compra e simulação financeira serão implementadas nas etapas planejadas. Esta base não representa um sistema comercial pronto.
 
 ## Cadastro de clientes
 
@@ -92,7 +105,46 @@ Resposta `201`: `id`, `name`, `email`, `role=CUSTOMER` e `createdAt`. `Location`
 
 Nome/e-mail perdem espaços externos; e-mail é salvo em minúsculas e tem índice único case-insensitive. Senha não é normalizada: mínimo de 8 caracteres e máximo de 72 bytes UTF-8, que pode representar menos de 72 caracteres. O banco guarda somente o hash BCrypt de custo 12 com prefixo `{bcrypt}`. Senha/hash não integram a resposta, e o DTO de entrada não inclui dados no `toString`. Logs web ficam em INFO para evitar diagnóstico detalhado de entradas.
 
-O primeiro administrador será provisionado por operação explícita/restrita na etapa 4. O cadastro público não aceita perfil. Permanecem ausentes confirmação de e-mail, recuperação de senha e controles contra abuso; o 409 revela que um e-mail está cadastrado. O custo do hash exige medição antes de carga comercial. Resumo das alternativas e demais limites no ADR 0004.
+O primeiro administrador usa a operação explícita abaixo. O cadastro público não aceita perfil. Permanecem ausentes confirmação de e-mail, recuperação de senha e controles contra abuso; o 409 revela que um e-mail está cadastrado. O custo do hash exige medição antes de carga comercial. Resumo das alternativas e demais limites no ADR 0004.
+
+## Login, token e própria conta
+
+```powershell
+$loginBody = @{ email = 'matheus@example.com'; password = 'SenhaDeExemplo123!' } | ConvertTo-Json
+$loginResult = Invoke-RestMethod -Uri 'http://localhost:8080/api/v1/auth/login' -Method Post -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes($loginBody))
+Invoke-RestMethod -Uri 'http://localhost:8080/api/v1/users/me' -Headers @{ Authorization = "Bearer $($loginResult.accessToken)" }
+```
+
+Login retorna `accessToken`, `tokenType=Bearer` e `expiresIn=900` segundos. No Swagger, faça login e cole somente `accessToken` em **Authorize**; a interface monta o cabeçalho Bearer nas operações protegidas. A resposta de login não deve ser armazenada em cache.
+
+JWT contém identificador da conta, emissor, destinatário e datas; sua assinatura não cifra o conteúdo. Validação aceita somente RS256, emissor/destinatário configurados e datas válidas, com 30 segundos de tolerância de relógio. `JWT_ACCESS_TOKEN_TTL` aceita duração ISO-8601 entre 1 minuto e 1 hora, padrão `PT15M`. O endereço de `JWT_ISSUER` é um identificador, sem consulta externa.
+
+Cada requisição Bearer válida consulta a conta/perfil atuais no banco. Desabilitar/excluir a conta rejeita tokens existentes; retirar ADMIN faz a próxima tentativa administrativa retornar 403. A coluna `enabled` permite representar bloqueio, mas ainda não há endpoint de gerenciamento de contas. As rotas de negócio administrativas virão nas respectivas etapas; o teste do prefixo `/api/v1/admin/**` usa uma rota que não existe no JAR de produção.
+
+Sem sessão, autenticação por cookie, Basic ou formulário. CSRF está desativado para esse transporte por cabeçalho; CORS não foi aberto para frontend externo. Cadastro/login e documentação GET são públicos; `/users/me` exige autenticação; o restante é negado até receber política explícita. 401 indica autenticação ausente/inválida; 403 indica falta de permissão. Swagger/OpenAPI ficam acessíveis no ambiente local; reavaliar exposição em produção.
+
+Não há refresh token, blacklist ou revogação individual por logout. Remover o token no cliente não invalida uma cópia. Alterar senha não revoga tokens anteriores; reativar uma conta readmite os ainda válidos. Trocar o único par RSA invalida tokens antigos, sem rotação automática. O custo da permissão imediata é depender do banco por requisição. HTTPS, proteção contra abuso e gestão comercial de segredos permanecem necessários para implantação real.
+
+## Provisionar o primeiro administrador
+
+Com banco ativo, chaves disponíveis e JAR gerado, execute uma vez no PowerShell em `alphaZ`. As credenciais entram por ambiente temporário; a senha não é passada nos argumentos do processo:
+
+```powershell
+$env:ORDERFLOW_BOOTSTRAP_NAME = Read-Host 'Nome do administrador'
+$env:ORDERFLOW_BOOTSTRAP_EMAIL = Read-Host 'E-mail do administrador'
+$adminPasswordInput = Read-Host 'Senha do administrador' -AsSecureString
+$adminPasswordPointer = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($adminPasswordInput)
+try {
+    $env:ORDERFLOW_BOOTSTRAP_PASSWORD = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($adminPasswordPointer)
+    java -jar .\target\orderflow-0.0.1-SNAPSHOT.jar --spring.profiles.active=bootstrap-admin --spring.main.web-application-type=none
+} finally {
+    [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($adminPasswordPointer)
+    $adminPasswordInput.Dispose()
+    Remove-Item Env:ORDERFLOW_BOOTSTRAP_NAME,Env:ORDERFLOW_BOOTSTRAP_EMAIL,Env:ORDERFLOW_BOOTSTRAP_PASSWORD -ErrorAction SilentlyContinue
+}
+```
+
+O perfil não aceita execução web. Um lock transacional PostgreSQL serializa a primeira criação, inclusive com duas invocações concorrentes. Repetir conta ADMIN ativa e mesma senha não altera nada. Senha diferente, tentativa de promover CUSTOMER e tentativa de criar outro primeiro administrador são recusadas. Não é um comando de recuperação de senha. Depois, execute a API normalmente e use o mesmo login de clientes. Nenhuma credencial administrativa padrão foi criada no desenvolvimento; os testes usaram schemas temporários.
 
 ## Banco, volume e migrações
 
@@ -112,7 +164,7 @@ Os valores de `-U` e `-d` acima correspondem ao `.env.example`; ajuste-os se mud
 
 Variáveis de usuário, senha e banco inicializam um volume vazio. Alterar o `.env` depois não altera a senha do usuário já criado no PostgreSQL. Trate a mudança no banco e atualize a aplicação; não apague o volume como solução automática.
 
-Flyway é o único mecanismo que altera o schema. Hibernate usa `ddl-auto=validate`; Open Session in View e scripts automáticos `schema.sql`/`data.sql` ficam desativados. `V1__create_users.sql` cria a primeira tabela e seu índice único; `flyway_schema_history` registra a aplicação. Depois de aplicada, uma migração deve ser preservada; alterações recebem novos arquivos.
+Flyway é o único mecanismo que altera o schema. Hibernate usa `ddl-auto=validate`; Open Session in View e scripts automáticos `schema.sql`/`data.sql` ficam desativados. V1 cria usuários/índice; V2 adiciona `enabled`, mantendo contas existentes habilitadas. `flyway_schema_history` registra a aplicação. Migrações aplicadas devem ser preservadas; alterações recebem novos arquivos.
 
 O volume local não substitui backup. O usuário inicial do container é administrativo e foi reutilizado na aplicação por simplicidade local; ambientes comerciais devem separar privilégios de aplicação e migração. `.env` não substitui gestão de segredos e a conexão local não representa configuração TLS de produção.
 
@@ -146,3 +198,15 @@ Logs locais em `.maven-cache/stage2-build.log`, `.maven-cache/stage2-unavailable
 - O usuário temporário da verificação HTTP foi removido pelo seu ID/e-mail exatos; nenhum schema dos testes de cadastro permaneceu após a execução normal. Banco parado ao final, volume preservado.
 
 Logs locais: `.maven-cache/stage3-build.log`, `.maven-cache/stage3-final-build.log` e `target/stage3-startup.log`. O estado futuro de JWT/permissões continua pendente da etapa 4.
+
+## Validação da etapa 4 — 2026-12-16
+
+- Build e 43 testes aprovados, sem falhas, incluindo todos os testes anteriores.
+- Login, claims, ausência de sessão/cookie, mensagens genéricas, tokens ausentes/malformados/expirados/adulterados, assinatura estrangeira, algoritmo HMAC indevido e emissor/destinatário incorretos.
+- Permissão retirada e conta bloqueada/excluída surtiram efeito com o mesmo token; claim de perfil não elevou privilégio. Rotas sem política foram negadas e Swagger documentou Bearer.
+- Bootstrap idempotente, sem promoção de cliente ou troca de senha; concorrência criou somente um primeiro administrador.
+- CLI real: primeira criação e repetição terminaram com saída 0; senha diferente foi recusada. HTTP real: cadastro 201, login/conta 200, ausência de token/senha incorreta 401 e cliente em rota administrativa 403.
+- Mesmo token continuou válido após reiniciar a aplicação com o mesmo par RSA. Senhas/tokens fictícios não apareceram nos logs verificados. V2 aplicada no desenvolvimento e nos testes.
+- Schema do probe e schemas de testes foram removidos; banco parado, volume preservado. Não foi criada conta administrativa padrão em `public`.
+
+Evidências locais em `.maven-cache/stage4-build.log`, `.maven-cache/stage4-final-build.log`, `.maven-cache/stage4-bootstrap-*.log` e `.maven-cache/stage4-http-*.log`. Chaves de teste são efêmeras; `.secrets` contém somente o par local de desenvolvimento.

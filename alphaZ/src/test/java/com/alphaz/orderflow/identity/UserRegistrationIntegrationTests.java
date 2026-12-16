@@ -33,6 +33,7 @@ import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 
 import tools.jackson.databind.json.JsonMapper;
+import com.alphaz.orderflow.support.JwtTestKeys;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -68,6 +69,7 @@ class UserRegistrationIntegrationTests {
 
     @DynamicPropertySource
     static void configureTestSchema(DynamicPropertyRegistry registry) {
+        JwtTestKeys.configure(registry);
         registry.add("spring.flyway.default-schema", () -> TEST_SCHEMA);
         registry.add("spring.jpa.properties.hibernate.default_schema", () -> TEST_SCHEMA);
         registry.add("spring.datasource.hikari.schema", () -> TEST_SCHEMA);

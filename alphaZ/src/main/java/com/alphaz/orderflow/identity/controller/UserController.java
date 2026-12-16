@@ -1,11 +1,15 @@
 package com.alphaz.orderflow.identity.controller;
 
 import java.net.URI;
+import java.util.UUID;
 
 import org.springframework.http.MediaType;
 import org.springframework.http.ProblemDetail;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -16,6 +20,7 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import jakarta.validation.Valid;
 
 import com.alphaz.orderflow.identity.dto.RegisterUserRequest;
@@ -24,7 +29,7 @@ import com.alphaz.orderflow.identity.service.UserService;
 
 @RestController
 @RequestMapping("/api/v1/users")
-@Tag(name = "Usuários", description = "Cadastro público de clientes")
+@Tag(name = "Usuários", description = "Cadastro de clientes e consulta da própria conta")
 public class UserController {
 
     private final UserService userService;
@@ -48,5 +53,19 @@ public class UserController {
     public ResponseEntity<UserResponse> register(@Valid @RequestBody RegisterUserRequest request) {
         UserResponse user = userService.register(request);
         return ResponseEntity.created(URI.create("/api/v1/users/" + user.id())).body(user);
+    }
+
+    @GetMapping("/me")
+    @SecurityRequirement(name = "bearerAuth")
+    @Operation(summary = "Consultar a própria conta", description = "A identidade vem exclusivamente do JWT validado.")
+    @ApiResponses({
+            @ApiResponse(responseCode = "200", description = "Conta autenticada",
+                    content = @Content(schema = @Schema(implementation = UserResponse.class))),
+            @ApiResponse(responseCode = "401", description = "Autenticação inválida ou conta indisponível",
+                    content = @Content(mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE,
+                            schema = @Schema(implementation = ProblemDetail.class)))
+    })
+    public UserResponse me(@AuthenticationPrincipal Jwt jwt) {
+        return userService.getCurrentUser(UUID.fromString(jwt.getSubject()));
     }
 }

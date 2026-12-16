@@ -3,6 +3,8 @@ package com.alphaz.orderflow.identity.entity;
 import java.time.Instant;
 import java.util.UUID;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
+
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
@@ -36,15 +38,27 @@ public class User {
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
 
+    @Column(nullable = false)
+    private boolean enabled;
+
     protected User() {
     }
 
     public User(String name, String email, String passwordHash) {
+        this(name, email, passwordHash, UserRole.CUSTOMER);
+    }
+
+    private User(String name, String email, String passwordHash, UserRole role) {
         this.name = name;
         this.email = email;
         this.passwordHash = passwordHash;
-        this.role = UserRole.CUSTOMER;
+        this.role = role;
         this.createdAt = Instant.now();
+        this.enabled = true;
+    }
+
+    public static User administrator(String name, String email, String passwordHash) {
+        return new User(name, email, passwordHash, UserRole.ADMIN);
     }
 
     public UUID getId() {
@@ -65,5 +79,14 @@ public class User {
 
     public Instant getCreatedAt() {
         return createdAt;
+    }
+
+    @JsonIgnore
+    public String getPasswordHash() {
+        return passwordHash;
+    }
+
+    public boolean isEnabled() {
+        return enabled;
     }
 }
