@@ -15,6 +15,7 @@ import com.alphaz.orderflow.inventory.dto.ProductRequest;
 import com.alphaz.orderflow.inventory.dto.ProductResponse;
 import com.alphaz.orderflow.inventory.entity.Product;
 import com.alphaz.orderflow.inventory.repository.ProductRepository;
+import com.alphaz.orderflow.inventory.repository.ProductSpecifications;
 import com.alphaz.orderflow.shared.exception.NotFoundException;
 
 @Service
@@ -59,12 +60,12 @@ public class ProductService {
 
     @Transactional(readOnly = true)
     public ProductPageResponse listActive(ProductPageRequest request) {
-        return ProductPageResponse.from(productRepository.findAllByActiveTrue(pageable(request)));
+        return ProductPageResponse.from(productRepository.findAll(ProductSpecifications.matching(request, true), pageable(request)));
     }
 
     @Transactional(readOnly = true)
-    public ProductPageResponse listForAdministration(ProductPageRequest request) {
-        return ProductPageResponse.from(productRepository.findAll(pageable(request)));
+    public ProductPageResponse listForAdministration(ProductPageRequest request, Boolean active) {
+        return ProductPageResponse.from(productRepository.findAll(ProductSpecifications.matching(request, active), pageable(request)));
     }
 
     private Product findRequired(UUID id) {
@@ -72,6 +73,7 @@ public class ProductService {
     }
 
     private Pageable pageable(ProductPageRequest request) {
-        return PageRequest.of(request.page(), request.size(), Sort.by("name").ascending().and(Sort.by("id")));
+        return PageRequest.of(request.page(), request.size(),
+                Sort.by(request.direction(), request.sort().property(), "id"));
     }
 }

@@ -237,7 +237,7 @@ class OrderIntegrationTests {
                         .contentType(MediaType.APPLICATION_JSON).content("{}"))
                 .andExpect(status().isForbidden());
         mockMvc.perform(post("/api/v1/orders/{id}/cancel", id).header(HttpHeaders.AUTHORIZATION, adminToken))
-                .andExpect(status().isForbidden());
+                .andExpect(status().isNotFound());
         mockMvc.perform(delete("/api/v1/admin/orders/{id}", id).header(HttpHeaders.AUTHORIZATION, adminToken))
                 .andExpect(status().isMethodNotAllowed());
         assertEquals(OrderStatus.PENDING, orders.findMine(id, customerId).status());

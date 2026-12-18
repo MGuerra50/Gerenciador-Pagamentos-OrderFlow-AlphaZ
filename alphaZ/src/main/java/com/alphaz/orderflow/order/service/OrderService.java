@@ -12,6 +12,7 @@ import com.alphaz.orderflow.order.dto.OrderPageRequest;
 import com.alphaz.orderflow.order.dto.OrderPageResponse;
 import com.alphaz.orderflow.order.dto.OrderResponse;
 import com.alphaz.orderflow.order.repository.OrderRepository;
+import com.alphaz.orderflow.order.repository.OrderSpecifications;
 import com.alphaz.orderflow.shared.exception.NotFoundException;
 
 @Service
@@ -25,7 +26,7 @@ public class OrderService {
     }
 
     public OrderPageResponse listMine(UUID customerId, OrderPageRequest request) {
-        return OrderPageResponse.from(orderRepository.findAllByCustomerId(customerId, pageable(request)));
+        return OrderPageResponse.from(orderRepository.findAll(OrderSpecifications.matching(customerId, request), pageable(request)));
     }
 
     public OrderResponse findMine(UUID id, UUID customerId) {
@@ -33,8 +34,8 @@ public class OrderService {
                 .orElseThrow(() -> new NotFoundException("Pedido não encontrado."));
     }
 
-    public OrderPageResponse listForAdministration(OrderPageRequest request) {
-        return OrderPageResponse.from(orderRepository.findAll(pageable(request)));
+    public OrderPageResponse listForAdministration(OrderPageRequest request, UUID customerId) {
+        return OrderPageResponse.from(orderRepository.findAll(OrderSpecifications.matching(customerId, request), pageable(request)));
     }
 
     public OrderResponse findForAdministration(UUID id) {
@@ -43,6 +44,6 @@ public class OrderService {
     }
 
     private Pageable pageable(OrderPageRequest request) {
-        return PageRequest.of(request.page(), request.size(), Sort.by("createdAt").descending().and(Sort.by("id").descending()));
+        return PageRequest.of(request.page(), request.size(), Sort.by(request.direction(), request.sort().property(), "id"));
     }
 }

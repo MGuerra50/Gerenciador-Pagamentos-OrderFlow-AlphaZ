@@ -14,6 +14,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import io.swagger.v3.oas.annotations.Operation;
@@ -63,9 +64,10 @@ public class ProductAdminController {
     }
 
     @GetMapping
-    @Operation(summary = "Listar produtos para administração", description = "Inclui ativos e desativados, com paginação.")
-    public ProductPageResponse list(@Valid @ModelAttribute @ParameterObject ProductPageRequest request) {
-        return productService.listForAdministration(request);
+    @Operation(summary = "Listar produtos para administração", description = "Filtros por nome, faixa de preço e active opcional. Ordenação limitada aos campos documentados; ID desempata.")
+    public ProductPageResponse list(@Valid @ModelAttribute @ParameterObject ProductPageRequest request,
+            @RequestParam(required = false) Boolean active) {
+        return productService.listForAdministration(request, active);
     }
 
     @GetMapping("/{id}")

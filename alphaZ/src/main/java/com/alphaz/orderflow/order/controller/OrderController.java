@@ -35,7 +35,7 @@ public class OrderController {
     }
 
     @GetMapping
-    @Operation(summary = "Listar meus pedidos", description = "Página de resumos, do mais recente ao mais antigo; não aceita seleção de outro titular.")
+    @Operation(summary = "Listar meus pedidos", description = "Resumos filtrados por status e criação em [createdFrom, createdTo). sort CREATED_AT/TOTAL, direction ASC/DESC; ID desempata. O titular vem sempre do JWT.")
     public OrderPageResponse list(@AuthenticationPrincipal Jwt jwt,
             @Valid @ModelAttribute @ParameterObject OrderPageRequest request) {
         return orderService.listMine(UUID.fromString(jwt.getSubject()), request);

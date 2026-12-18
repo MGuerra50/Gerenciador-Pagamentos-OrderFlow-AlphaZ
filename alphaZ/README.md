@@ -2,11 +2,11 @@
 
 API de pedidos e pagamentos simulados para aprendizado e portfólio. A V1 será um monólito modular em Spring Boot com PostgreSQL. O roteiro completo está em [ETAPAS-V1.txt](../ETAPAS-V1.txt).
 
-## Base atual — etapa 9
+## Base atual — etapa 11
 
 Java 25, Spring Boot 4.2.0 e Maven 3.10.2 pelo Wrapper. O ambiente verificado usa Oracle JDK 25.0.2. As bibliotecas de produção e teste usam as versões gerenciadas pelo Spring Boot.
 
-Dependências atuais: Web MVC, DevTools, Web MVC Test, JPA/Hibernate, PostgreSQL, Flyway, Bean Validation, Spring Security, Security OAuth2 Resource Server e springdoc-openapi. Cadastro, login JWT, própria conta, catálogo, estoque, pedidos, pagamentos simulados e compra transacional com idempotência estão implementados; não há credencial administrativa padrão. A etapa 9 reutiliza a stack existente, sem novas dependências. Cancelamento comercial será integrado na etapa 10.
+Dependências atuais: Web MVC, DevTools, Web MVC Test, JPA/Hibernate, PostgreSQL, Flyway, Bean Validation, Spring Security, Security OAuth2 Resource Server e springdoc-openapi. Cadastro, login JWT, própria conta, catálogo, estoque, pedidos, pagamentos simulados, compra idempotente, cancelamento e consultas filtradas/histórico financeiro estão implementados; não há credencial administrativa padrão. A etapa 11 reutiliza a stack e o schema existentes, sem dependências ou migrações novas.
 
 Persistência verificada com PostgreSQL 18.7, Hibernate 7.4.15.Final, Flyway 12.11.0 e driver JDBC 42.7.14, sem sobrescrever versões gerenciadas pelo Boot. O Docker Engine 29.1.3 e o Compose 5.0.0 já estão disponíveis no Ubuntu/WSL desta máquina.
 
@@ -211,7 +211,7 @@ Rotas de leitura com JWT:
 - `GET /api/v1/admin/orders?page=0&size=20`: resumos de todas as contas, somente ADMIN.
 - `GET /api/v1/admin/orders/{id}`: detalhe administrativo, somente ADMIN.
 
-Padrão de paginação: base zero, 20 itens e máximo 100, por criação decrescente e ID decrescente como desempate. Resumo inclui `id`, `customerId`, `status`, `total`, `currency`, `createdAt`, `updatedAt`; detalhe acrescenta `confirmedAt`, `canceledAt` e `items`. Cada item tem posição base zero, produto, nome histórico, preço unitário histórico, quantidade e subtotal. Os valores permanecem BRL. Desde a etapa 9, `POST /api/v1/orders` realiza a compra descrita abaixo; edição, confirmação manual, cancelamento e exclusão continuam sem endpoint. Em uma base vazia, a lista retorna 200 vazia; fixtures dos testes não ficam no desenvolvimento.
+Padrão de paginação: base zero, 20 itens e máximo 100, por criação decrescente e ID decrescente como desempate. Resumo inclui `id`, `customerId`, `status`, `total`, `currency`, `createdAt`, `updatedAt`; detalhe acrescenta `confirmedAt`, `canceledAt` e `items`. Cada item tem posição base zero, produto, nome histórico, preço unitário histórico, quantidade e subtotal. Os valores permanecem BRL. `POST /api/v1/orders` realiza a compra e `POST /api/v1/orders/{id}/cancel` solicita cancelamento, conforme seções abaixo. Edição, confirmação manual e exclusão continuam sem endpoint. Em uma base vazia, a lista retorna 200 vazia; fixtures dos testes não ficam no desenvolvimento.
 
 V5 cria `orders` e `order_items`. `PurchaseOrder` reúne os itens e calcula o total; não recebe total pronto. O preço unitário mantém os limites do catálogo, e o total usa `NUMERIC(24,2)` para suportar somas de até 100 produtos com quantidade máxima do estoque. Usuário/produto são UUIDs com FKs; a única relação JPA é pedido–itens, dentro do módulo. As FKs impedem remover fisicamente usuário/produto referenciados e não apagam histórico em cascata.
 
@@ -219,13 +219,13 @@ Snapshots são cópias do nome/preço no momento da criação interna; alteraç�
 
 `OrderLifecycleService.createPending/confirm/cancel` exige transação externa. Estados permitidos: PENDING → CONFIRMED, PENDING → CANCELED e CONFIRMED → CANCELED; cancelado é terminal. Repetir uma transição inválida gera conflito; a orquestração futura definirá resposta idempotente. Datas registram as transições e a confirmação é preservada após cancelar. `@Version` impede que transição antiga sobrescreva uma atualização concorrente; não faz sozinho coordenação financeira ou devolução de estoque.
 
-Esses métodos são internos e confiam no chamador. `createPending` não verifica sozinho preço atual, reserva ou pagamento: `PurchaseService`, da etapa 9, obtém os fatos pelo contrato público de inventory sob bloqueio e monta as linhas. Cancelar o estado não equivale sozinho ao cancelamento comercial da etapa 10, que precisará coordenar estorno e estoque. Não há endpoints avulsos para esses métodos internos. Não há frete, tributos, descontos, entrega, itens editáveis, múltiplas moedas ou estados para provedor externo assíncrono.
+Esses métodos são internos e confiam no chamador. `createPending` não verifica sozinho preço atual, reserva ou pagamento: `PurchaseService` obtém os fatos pelo contrato público de inventory sob bloqueio e monta as linhas. `CancellationService` coordena estorno/estoque antes de cancelar; mudar apenas o estado não realiza o cancelamento comercial. Não há endpoints avulsos para os métodos internos do ciclo de vida. Não há frete, tributos, descontos, entrega, itens editáveis, múltiplas moedas ou estados para provedor externo assíncrono.
 
 `OrderService.findMine` filtra dono e pedido na consulta; listagem comum também filtra dono no banco. ADMIN só vê terceiros pelo prefixo administrativo. Detalhe usa EntityGraph para carregar itens e monta DTO dentro da transação, com Open Session in View desativado; páginas não carregam coleções. FKs acoplam o schema no banco único; extração dos módulos na V2 exigirá outra estratégia de integridade. Decisão completa: [ADR 0008](docs/adr/0008-pedidos-historico-e-titularidade.md).
 
 ## Pagamentos e estornos simulados — etapa 8
 
-Não há endpoints HTTP financeiros avulsos. Os contratos internos de `payment.api` são usados pela compra da etapa 9 e serão usados pelo cancelamento da etapa 10; não existe rota para cobrar ou estornar contornando pedido/autorização. Histórico HTTP financeiro será implementado na etapa 11. OpenAPI descreve somente as rotas existentes.
+Não há endpoints HTTP financeiros avulsos de escrita. Os contratos internos de `payment.api` são usados pela compra e pelo cancelamento; não existe rota para cobrar ou estornar contornando pedido/autorização. A etapa 11 permite consultar pagamento/estornos de um pedido autorizado, conforme seção abaixo. OpenAPI descreve as rotas existentes.
 
 - `PaymentService.charge(PaymentRequest)`: recebe ID do pedido e valor, exige transação existente, registra uma reivindicação PENDING antes de chamar `PaymentProcessor.charge(ChargeCommand)` e completa APPROVED ou DECLINED. Retorna `PaymentReceipt` com ID, pedido, valor/moeda, status/código e datas.
 - `PaymentService.refund(paymentId)`: exige a mesma disciplina transacional, bloqueia o pagamento, verifica aprovação e chama `PaymentProcessor.refund(RefundCommand)` com valor integral e referência da cobrança original. Retorna `RefundReceipt`; uma recusa fica registrada e admite nova tentativa. Após um estorno aprovado, a repetição retorna seu recibo sem nova chamada ao processador.
@@ -278,6 +278,58 @@ Após um SELECT inicial, `INSERT ... ON CONFLICT DO NOTHING` deixa o índice ún
 Não há expiração/limpeza automática na V1: chaves e recibos são retidos junto ao histórico. Removê-los manualmente permite nova execução, portanto TTL exigirá outra política explícita. Após rollback, a chave não fica gravada e pode ser reutilizada, inclusive depois de abastecer estoque. O recibo original é uma fotografia da compra, não o estado atual: eventual cancelamento futuro não mudará o replay; use GET do pedido para a situação atual. Mudanças de formato da API precisarão considerar recibos antigos.
 
 Custos: JSON duplicado, retenção crescente e locks durante o simulador local. Os cinco segundos são limite por aquisição, não timeout total da transação/lote. Não há identificação automática de intenção humana entre chaves distintas ou cobrança externa exatamente uma vez. Um provedor real exige outra coordenação e resultados desconhecidos; rollback local não desfaz cobrança externa. Etapas 12/13 aprofundarão concorrência/idempotência, mantendo as proteções já entregues. Decisão: [ADR 0010](docs/adr/0010-compra-atomica-e-idempotencia.md).
+
+## Cancelamento e estorno — etapa 10
+
+`POST /api/v1/orders/{id}/cancel` exige JWT e permite apenas o titular do pedido. `POST /api/v1/admin/orders/{id}/cancel` exige ADMIN e permite cancelar pedidos de outras contas. ADMIN na rota comum vê apenas os próprios pedidos. Ambas as rotas são sem corpo de entrada e não exigem Idempotency-Key; valor e quantidades vêm dos registros originais, sem seleção de itens/valor parcial.
+
+Exemplo com o token do titular em `$accessToken` e o ID obtido na compra em `$orderId`:
+
+```powershell
+Invoke-RestMethod -Method Post -Uri "http://localhost:8080/api/v1/orders/$orderId/cancel" -Headers @{ Authorization = "Bearer $accessToken" }
+```
+
+Resposta 200 contém `order` e `refund`. Se o estorno for aprovado, order.status é CANCELED e refund.status APPROVED; todas as unidades voltam ao disponível, inclusive de produtos desativados. Se recusado, a tentativa é registrada com DECLINED e o pedido permanece CONFIRMED, sem alterar saldo. Portanto 200 indica solicitação processada, não necessariamente cancelamento aprovado. Confira os estados. Já cancelado retorna estado atual e o estorno aprovado existente, ou refund null quando não houve estorno, como em compra recusada.
+
+Depois de um sucesso, repetir não estorna nem devolve unidades de novo. Depois de recusa, outra solicitação é nova tentativa de negócio, podendo gerar outra recusa ou um sucesso. Não há retry automático nem resposta congelada para cancelamento; a garantia é do efeito bem-sucedido, não de body idêntico. Duas chamadas simultâneas aguardam o mesmo pedido: se a primeira cancela, a segunda apenas consulta; se a primeira é recusada, a segunda pode tentar novamente.
+
+CancellationService bloqueia e revalida o pedido, chama `PaymentService.refundForOrder`, usa `InventoryService.release` e cancela dentro de uma transação READ_COMMITTED. O bloqueio segue pedido → pagamento → produtos em ordem fixa. A consulta do titular já filtra seu ID vindo do JWT. Itens históricos são carregados dentro da transação; não há fetch join de coleção no SELECT bloqueante. As tabelas/índices existentes já atendem: nenhuma migração ou dependência nova.
+
+Sem autenticação é 401, cliente no prefixo administrativo 403, pedido alheio/inexistente 404, ID malformado 400, pedido pendente/pagamento inelegível ou disputa 409. Espera por lock continua limitada a cinco segundos por aquisição, não à duração total. Exceção inesperada é 500 seguro com rollback de todos os efeitos locais; até falha depois de simular estorno/devolver unidades desfaz os registros locais. Saldo no limite int pode impedir devolução e provocar rollback, exigindo conferência operacional do estoque.
+
+O estorno usa o valor cobrado originalmente; mudar o preço do catálogo não muda o reembolso. O recibo idempotente da compra permanece original, enquanto GET do pedido mostra seu estado atual cancelado. Não há cancelamento parcial, logística de devolução, prazo comercial ou trilha inviolável do solicitante. As rotas financeiras avulsas permanecem bloqueadas. Provedor real exigiria outra coordenação: rollback local não desfaz estorno externo, e retry poderia duplicá-lo. Decisão: [ADR 0011](docs/adr/0011-cancelamento-estorno-e-devolucao.md).
+
+## Consultas, filtros e histórico — etapa 11
+
+As listagens continuam com `page=0`, `size=20`, máximo 100, e agora aceitam filtros combinados antes da paginação/contagem no banco. Não filtre uma página já recebida esperando que seus totais representem todo o banco. `sort` e `direction` são enums: valores fora da lista retornam 400; ID desempata na mesma direção.
+
+- `GET /api/v1/products`: `name` (contém texto literal sem distinguir maiúsculas/minúsculas pelo banco), `minPrice`, `maxPrice` inclusivos em BRL; `sort=NAME|PRICE|CREATED_AT`, `direction=ASC|DESC`. Padrão NAME/ASC. Sempre somente ativos. %, _ e barra invertida são tratados literalmente, não como curingas. Não há remoção de acentos/relevância textual.
+- `GET /api/v1/admin/products`: mesmos filtros, mais `active=true|false` opcional. Ausente inclui ambos; filtro de atividade não está disponível ao cliente comum.
+- `GET /api/v1/orders`: `status=PENDING|CONFIRMED|CANCELED`, `createdFrom`, `createdTo`, `sort=CREATED_AT|TOTAL`, `direction=ASC|DESC`. Padrão CREATED_AT/DESC. Titular sempre vem do JWT.
+- `GET /api/v1/admin/orders`: mesmos filtros, mais `customerId` UUID opcional. Ausente inclui todas as contas; na rota comum esse parâmetro não muda o titular.
+
+Datas são instantes ISO com fuso, como `2026-01-01T00:00:00Z` ou `2025-12-31T21:00:00-03:00`. O período é `[createdFrom, createdTo)`: início incluído, fim excluído. Se ambos forem informados, início deve ser anterior ao fim. O filtro é sobre criação, não sobre processamento/última alteração. Faixa de preço invertida, períodos inválidos, filtros tipados malformados e paginação inválida retornam 400. Parâmetros desconhecidos podem ser ignorados pelo MVC; não entram no SQL nem permitem selecionar outro titular.
+
+Exemplos (com JWT):
+
+```text
+GET /api/v1/products?name=mouse&minPrice=10.00&maxPrice=100.00&sort=PRICE&direction=ASC
+GET /api/v1/orders?status=CANCELED&createdFrom=2026-01-01T00:00:00Z&createdTo=2026-02-01T00:00:00Z
+```
+
+O histórico financeiro é por pedido, não um extrato agregado de todos os pedidos:
+
+- `GET /api/v1/orders/{id}/payment`: cobrança original em PaymentReceipt, incluindo resultado/código, valor e datas. Pedido próprio sem pagamento retorna 404.
+- `GET /api/v1/orders/{id}/refunds`: página de tentativas em RefundReceipt; filtros `status=PENDING|APPROVED|DECLINED`, `createdFrom`, `createdTo`, `sort=CREATED_AT|STATUS` e `direction=ASC|DESC`. Padrão CREATED_AT/DESC. Pedido próprio sem pagamento/estorno retorna página vazia.
+- `GET /api/v1/admin/orders/{id}/payment` e `/refunds`: mesmas consultas, somente ADMIN para qualquer pedido. ADMIN na rota comum continua limitado aos próprios pedidos.
+
+Pedido alheio/inexistente é 404, sem revelar titular/dados financeiros. Sem login é 401; cliente no prefixo administrativo é 403. As respostas financeiras têm Cache-Control no-store. Não existe parâmetro para trocar paymentId: ele é localizado pelo pedido autorizado. A cobrança original continua APPROVED após estorno, e as tentativas de estorno mostram separadamente recusas e aprovação. Essas consultas não alteram estoque, pedido ou financeiro.
+
+OrderFinancialService verifica titularidade/existência no repository de pedidos e chama PaymentQueryService por DTOs públicos. Os módulos continuam sem compartilhar entidades ou acessar repositories alheios. PaymentHistoryView e RefundHistoryView são projeções fechadas internas; o SQL financeiro lê os campos da resposta, sem referência técnica do processador ou versão. Nenhuma entidade/proxy é serializada na API. Listas de pedidos permanecem resumos sem itens; o detalhe usa o EntityGraph já existente.
+
+Specifications montam somente filtros informados. Não adicionamos biblioteca de consultas, índice ou migração: os índices anteriores atendem alguns caminhos de criação/titular/pagamento. Busca contém com lower/LIKE, novas ordenações, contagem e offsets grandes podem custar scans/sorts; tamanho da página limita a resposta, não o esforço total do banco. Medir volume/planos antes de criar índices adicionais ou busca especializada.
+
+Paginação não congela os dados entre chamadas: compras, cancelamentos ou estornos novos podem mudar posições/contagens entre páginas. Histórico não é auditoria inviolável nem conciliação bancária. Retenção, extrato global, exportação, cursor e consistência entre recursos exigem requisitos próprios. Decisão completa: [ADR 0012](docs/adr/0012-consultas-filtros-e-historico-financeiro.md).
 
 ## Banco, volume e migrações
 
@@ -401,3 +453,28 @@ Evidências locais: `.maven-cache/stage8-payments-fixed.log`, `.maven-cache/stag
 - V7 aplicada em `public`. Schemas temporários removidos, nenhum recibo de validação deixado no desenvolvimento; PostgreSQL parado com volume preservado.
 
 Evidências locais: `.maven-cache/stage9-purchase-fixed.log`, `.maven-cache/stage9-build.log`, `.maven-cache/stage9-approved-startup.log` e `.maven-cache/stage9-declined-startup.log`. Use `clean verify` com PostgreSQL ativo; nesta máquina foi usado cache preenchido com `--offline`. O probe usa produtos/contas temporários e a própria API de compra, sem inserir pedidos financeiros por SQL.
+
+## Validação da etapa 10 — 2026-12-18
+
+- `clean verify` aprovado: 219 testes, sem falhas, erros ou ignorados; 197 anteriores e 22 novos de cancelamento. Sem dependências, tabelas ou migrações novas.
+- Cancelamento por titular e ADMIN, 404 para pedido alheio, 403 para cliente em rota administrativa, 401 sem token e 400 para ID inválido. O corpo não permite selecionar outro titular/valor.
+- Sucesso devolveu todas as unidades e estornou o valor original; repetição retornou o estorno existente sem mudar saldo/data. Produto desativado recebeu unidades. Recusa persistiu a tentativa mantendo CONFIRMED/saldo; nova solicitação pôde aprovar e repetições posteriores não duplicaram efeitos.
+- Pendência, pagamento ausente/recusado, exceção do processador e overflow tratados. Falha provocada após devolução e flush real desfez estorno e alterações de estoque; o spy da simulação foi configurado no alvo do proxy para manter a transação real no fluxo.
+- Concorrência real conferida por `pg_blocking_pids`: titular/ADMIN simultâneos, recusa seguida de aprovação, pedidos com produtos compartilhados, compra disputando saldo com cancelamento e timeout 409 sem tentativa financeira.
+- O recibo idempotente da compra permaneceu byte a byte original, enquanto GET do pedido mostrou CANCELED; não houve reabertura nem cobrança no replay.
+- JAR por HTTP: recusa manteve CONFIRMED e saldo reduzido; nova tentativa com simulador aprovando estornou valor original e retornou estoque de produto desativado. Repetição/simultaneidade usaram o mesmo estorno; ADMIN cancelou pedido de cliente. Probe confirmou três pedidos cancelados, três estornos aprovados e uma recusa, sem saldo duplicado. OpenAPI 200 com as duas rotas.
+- Schemas temporários removidos, nenhum estorno de validação deixado no desenvolvimento; PostgreSQL parado e volume preservado. As sete migrações permaneceram válidas.
+
+Evidências locais: `.maven-cache/stage10-cancellation-fixed.log`, `.maven-cache/stage10-build.log`, `.maven-cache/stage10-refused-startup.log` e `.maven-cache/stage10-approved-startup.log`. Use `clean verify` com banco ativo; nesta máquina foi usado cache preenchido com `--offline`.
+
+## Validação da etapa 11 — 2026-12-18
+
+- `clean verify` aprovado: 255 testes, sem falhas, erros ou ignorados; 219 anteriores e 36 novos. Nenhuma dependência, versão ou migração alterada.
+- Filtros combinados do catálogo, preço/nome literal (incluindo %, _ e barra invertida), atividade administrativa, ordenação, desempate e paginação verificados. Query string não libera produtos inativos ao cliente comum.
+- Pedidos filtrados por estado/período e titular administrativo. Intervalo usa início inclusivo/fim exclusivo; fusos equivalentes selecionam os mesmos instantes. Enum, intervalo, UUID e tamanho inválidos receberam 400. Filtros não substituem o titular autenticado.
+- Histórico de cobrança original e estornos aprovados/recusados preservou valores e datas sem referência técnica do processador. Pedido alheio/inexistente recebeu 404; perfil e autenticação permaneceram obrigatórios. Pedido próprio sem pagamento tem 404 no pagamento e página vazia de estornos.
+- Estatísticas do Hibernate: páginas de 2 e 20 estornos tiveram igual quantidade de consultas, sem carregar entidades financeiras/pedido ou coleções de itens. Listagem de pedidos não fez fetch de coleções. A evidência afasta N+1 nesses caminhos; não mede capacidade comercial nem congela páginas entre chamadas.
+- JAR por HTTP real: filtros de catálogo/pedidos, histórico de pagamento/estornos e administração retornaram 200; filtros inválidos 400, consulta financeira alheia 404 e cliente em rota administrativa 403. OpenAPI apresentou os novos filtros e endpoints. Recusa seguida de aprovação e cancelamentos simultâneos preservaram estoque, estorno único e recibo original da compra.
+- Probe conferiu três pedidos cancelados, três estornos aprovados e uma recusa; estoque final 5 no produto desativado e 4 no ativo. Schema temporário removido, nenhum schema de teste restante e sete migrações válidas em public. PostgreSQL parado normalmente, preservando o volume.
+
+Evidências locais: `.maven-cache/stage11-history.log`, `.maven-cache/stage11-build.log`, `.maven-cache/stage11-public-startup.log`, `.maven-cache/stage11-refused-startup.log` e `.maven-cache/stage11-approved-startup.log`. Probe local em `.maven-cache/verify-stage11.ps1`, com contas temporárias e operações pela API. Use `clean verify` com banco ativo; nesta máquina foi reutilizado cache preenchido com `--offline`.

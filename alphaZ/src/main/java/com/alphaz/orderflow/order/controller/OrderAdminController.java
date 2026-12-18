@@ -7,6 +7,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.ModelAttribute;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import io.swagger.v3.oas.annotations.Operation;
@@ -33,9 +34,10 @@ public class OrderAdminController {
     }
 
     @GetMapping
-    @Operation(summary = "Listar pedidos para administração", description = "Página de resumos de todas as contas, do mais recente ao mais antigo.")
-    public OrderPageResponse list(@Valid @ModelAttribute @ParameterObject OrderPageRequest request) {
-        return orderService.listForAdministration(request);
+    @Operation(summary = "Listar pedidos para administração", description = "Resumos filtrados por status/período de criação e customerId opcional. Ordenação CREATED_AT/TOTAL e direção ASC/DESC; ID desempata.")
+    public OrderPageResponse list(@Valid @ModelAttribute @ParameterObject OrderPageRequest request,
+            @RequestParam(required = false) UUID customerId) {
+        return orderService.listForAdministration(request, customerId);
     }
 
     @GetMapping("/{id}")

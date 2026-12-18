@@ -32,7 +32,7 @@ public class ProductController {
     }
 
     @GetMapping
-    @Operation(summary = "Listar produtos ativos", description = "Ordenação por nome e ID; até 100 itens por página.")
+    @Operation(summary = "Listar produtos ativos", description = "Nome contém o texto literal, ignorando maiúsculas; minPrice/maxPrice em BRL inclusivos. sort NAME/PRICE/CREATED_AT, direction ASC/DESC; ID desempata. Sempre apenas ativos; até 100 por página.")
     public ProductPageResponse list(@Valid @ModelAttribute @ParameterObject ProductPageRequest request) {
         return productService.listActive(request);
     }

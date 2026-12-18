@@ -1,6 +1,7 @@
 package com.alphaz.orderflow.payment.api;
 
 import java.util.UUID;
+import java.util.Optional;
 
 import org.hibernate.exception.ConstraintViolationException;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -69,6 +70,18 @@ public class PaymentService {
                 payment.getProcessorReference(), refund.getAmount(), "BRL")));
         refunds.flush();
         return refundReceipt(refund);
+    }
+
+    public RefundReceipt refundForOrder(UUID orderId) {
+        Payment payment = payments.findByOrderId(orderId)
+                .orElseThrow(() -> new ConflictException("O pedido não possui pagamento para estorno."));
+        return refund(payment.getId());
+    }
+
+    public Optional<RefundReceipt> findApprovedRefundForOrder(UUID orderId) {
+        return payments.findByOrderId(orderId)
+                .flatMap(payment -> refunds.findByPaymentIdAndStatus(payment.getId(), ProcessingStatus.APPROVED))
+                .map(this::refundReceipt);
     }
 
     private PaymentReceipt previousPayment(Payment payment, PaymentRequest request) {
