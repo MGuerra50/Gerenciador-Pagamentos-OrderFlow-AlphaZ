@@ -89,6 +89,6 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
     @ExceptionHandler(PessimisticLockingFailureException.class)
     public ResponseEntity<ProblemDetail> handleLockContention(PessimisticLockingFailureException exception) {
         return ResponseEntity.status(HttpStatus.CONFLICT).body(ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT,
-                "O produto está sendo alterado por outra operação. Consulte o estado atual antes de tentar novamente."));
+                "O recurso está sendo alterado por outra operação. Consulte o estado atual antes de tentar novamente."));
     }
 }

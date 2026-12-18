@@ -2,11 +2,11 @@
 
 API de pedidos e pagamentos simulados para aprendizado e portfólio. A V1 será um monólito modular em Spring Boot com PostgreSQL. O roteiro completo está em [ETAPAS-V1.txt](../ETAPAS-V1.txt).
 
-## Base atual — etapa 6
+## Base atual — etapa 9
 
 Java 25, Spring Boot 4.2.0 e Maven 3.10.2 pelo Wrapper. O ambiente verificado usa Oracle JDK 25.0.2. As bibliotecas de produção e teste usam as versões gerenciadas pelo Spring Boot.
 
-Dependências atuais: Web MVC, DevTools, Web MVC Test, JPA/Hibernate, PostgreSQL, Flyway, Bean Validation, Spring Security, Security OAuth2 Resource Server e springdoc-openapi. Cadastro, login JWT, própria conta, catálogo e estoque estão implementados; não há credencial administrativa padrão. A etapa 6 reutiliza a stack existente, sem novas dependências.
+Dependências atuais: Web MVC, DevTools, Web MVC Test, JPA/Hibernate, PostgreSQL, Flyway, Bean Validation, Spring Security, Security OAuth2 Resource Server e springdoc-openapi. Cadastro, login JWT, própria conta, catálogo, estoque, pedidos, pagamentos simulados e compra transacional com idempotência estão implementados; não há credencial administrativa padrão. A etapa 9 reutiliza a stack existente, sem novas dependências. Cancelamento comercial será integrado na etapa 10.
 
 Persistência verificada com PostgreSQL 18.7, Hibernate 7.4.15.Final, Flyway 12.11.0 e driver JDBC 42.7.14, sem sobrescrever versões gerenciadas pelo Boot. O Docker Engine 29.1.3 e o Compose 5.0.0 já estão disponíveis no Ubuntu/WSL desta máquina.
 
@@ -202,6 +202,83 @@ O disponível fica na linha do produto para coordenar preço, atividade e saldo 
 
 Não há registro de cada movimentação, identificação do pedido dono da reserva, expiração, depósitos ou estoque fracionário. Reserva é redução do disponível para uma transação local imediata; não é carrinho com prazo. Devolução não identifica sozinha sua origem nem impede duplicidade: pedidos/cancelamentos deverão autorizar e controlar sua repetição. Incrementos também podem duplicar após perda de resposta e reenvio. Locks/constraints não corrigem contagens físicas erradas ou SQL direto que ignore o protocolo. A etapa 12 aprofundará alternativas/testes; pagamentos remotos e reservas distribuídas exigirão redesenho na V2. Decisão completa: [ADR 0007](docs/adr/0007-estoque-transacoes-e-bloqueios.md).
 
+## Pedidos — etapa 7
+
+Rotas de leitura com JWT:
+
+- `GET /api/v1/orders?page=0&size=20`: resumos dos pedidos da própria conta, identificada pelo JWT. Parâmetros como `customerId` não selecionam outro titular.
+- `GET /api/v1/orders/{id}`: detalhe com itens históricos; pedido alheio/inexistente retorna o mesmo 404.
+- `GET /api/v1/admin/orders?page=0&size=20`: resumos de todas as contas, somente ADMIN.
+- `GET /api/v1/admin/orders/{id}`: detalhe administrativo, somente ADMIN.
+
+Padrão de paginação: base zero, 20 itens e máximo 100, por criação decrescente e ID decrescente como desempate. Resumo inclui `id`, `customerId`, `status`, `total`, `currency`, `createdAt`, `updatedAt`; detalhe acrescenta `confirmedAt`, `canceledAt` e `items`. Cada item tem posição base zero, produto, nome histórico, preço unitário histórico, quantidade e subtotal. Os valores permanecem BRL. Desde a etapa 9, `POST /api/v1/orders` realiza a compra descrita abaixo; edição, confirmação manual, cancelamento e exclusão continuam sem endpoint. Em uma base vazia, a lista retorna 200 vazia; fixtures dos testes não ficam no desenvolvimento.
+
+V5 cria `orders` e `order_items`. `PurchaseOrder` reúne os itens e calcula o total; não recebe total pronto. O preço unitário mantém os limites do catálogo, e o total usa `NUMERIC(24,2)` para suportar somas de até 100 produtos com quantidade máxima do estoque. Usuário/produto são UUIDs com FKs; a única relação JPA é pedido–itens, dentro do módulo. As FKs impedem remover fisicamente usuário/produto referenciados e não apagam histórico em cascata.
+
+Snapshots são cópias do nome/preço no momento da criação interna; alterações e desativação posteriores no catálogo não mudam o pedido. Não há setters para dados dos itens; coleção retornada é não modificável e colunas históricas são `updatable=false`. Isso protege os caminhos JPA oferecidos, não SQL privilegiado. Total e subtotal são calculados com BigDecimal; a aplicação garante a soma, enquanto CHECKs/FKs protegem linhas e referências. Não há trigger para conferir soma/obrigar itens contra SQL direto.
+
+`OrderLifecycleService.createPending/confirm/cancel` exige transação externa. Estados permitidos: PENDING → CONFIRMED, PENDING → CANCELED e CONFIRMED → CANCELED; cancelado é terminal. Repetir uma transição inválida gera conflito; a orquestração futura definirá resposta idempotente. Datas registram as transições e a confirmação é preservada após cancelar. `@Version` impede que transição antiga sobrescreva uma atualização concorrente; não faz sozinho coordenação financeira ou devolução de estoque.
+
+Esses métodos são internos e confiam no chamador. `createPending` não verifica sozinho preço atual, reserva ou pagamento: `PurchaseService`, da etapa 9, obtém os fatos pelo contrato público de inventory sob bloqueio e monta as linhas. Cancelar o estado não equivale sozinho ao cancelamento comercial da etapa 10, que precisará coordenar estorno e estoque. Não há endpoints avulsos para esses métodos internos. Não há frete, tributos, descontos, entrega, itens editáveis, múltiplas moedas ou estados para provedor externo assíncrono.
+
+`OrderService.findMine` filtra dono e pedido na consulta; listagem comum também filtra dono no banco. ADMIN só vê terceiros pelo prefixo administrativo. Detalhe usa EntityGraph para carregar itens e monta DTO dentro da transação, com Open Session in View desativado; páginas não carregam coleções. FKs acoplam o schema no banco único; extração dos módulos na V2 exigirá outra estratégia de integridade. Decisão completa: [ADR 0008](docs/adr/0008-pedidos-historico-e-titularidade.md).
+
+## Pagamentos e estornos simulados — etapa 8
+
+Não há endpoints HTTP financeiros avulsos. Os contratos internos de `payment.api` são usados pela compra da etapa 9 e serão usados pelo cancelamento da etapa 10; não existe rota para cobrar ou estornar contornando pedido/autorização. Histórico HTTP financeiro será implementado na etapa 11. OpenAPI descreve somente as rotas existentes.
+
+- `PaymentService.charge(PaymentRequest)`: recebe ID do pedido e valor, exige transação existente, registra uma reivindicação PENDING antes de chamar `PaymentProcessor.charge(ChargeCommand)` e completa APPROVED ou DECLINED. Retorna `PaymentReceipt` com ID, pedido, valor/moeda, status/código e datas.
+- `PaymentService.refund(paymentId)`: exige a mesma disciplina transacional, bloqueia o pagamento, verifica aprovação e chama `PaymentProcessor.refund(RefundCommand)` com valor integral e referência da cobrança original. Retorna `RefundReceipt`; uma recusa fica registrada e admite nova tentativa. Após um estorno aprovado, a repetição retorna seu recibo sem nova chamada ao processador.
+- `PaymentProcessor`: interface de cobrança/estorno, com commands e `ProcessingResult` sem entidades JPA. O resultado é final, possui referência/código limitados e não pode ser null/PENDING. O service depende da interface; o Spring injeta a implementação escolhida em `PaymentConfiguration`.
+
+O simulador local não usa rede, dinheiro, cartão ou dados bancários. Por padrão aprova ambas as operações. Para exercitar recusas ao iniciar a instância, use `.env` ou variáveis do processo:
+
+```properties
+SIMULATOR_CHARGE_APPROVED=false
+SIMULATOR_REFUND_APPROVED=true
+```
+
+Essas opções são independentes e globais à instância, não parâmetros de requisição. O resultado é determinístico por configuração/operação, com referência baseada no UUID. Desde a etapa 9, a configuração da cobrança pode ser exercitada pelo fluxo HTTP de compra; não existe endpoint de simulação avulsa. Reinicie a aplicação após mudar as opções. Não alterar o `.env` real por padrão; `.env.example` documenta os valores iniciais.
+
+Existe no máximo um pagamento final por pedido: repetir mesmo pedido/valor retorna seu resultado, inclusive se recusado; valor divergente ou PENDING gera conflito. A consulta inicial não basta sob concorrência, por isso o INSERT único é enviado com flush antes da chamada. Quem perde a disputa financeira direta recebe conflito e deve consultar/repetir em outra transação; não recuperamos a conexão da transação invalidada por erro SQL. A idempotência de requisições de compra, com chave/conteúdo/escopo, foi implementada na etapa 9 e será consolidada na 13.
+
+No estorno, bloqueio pessimista do pagamento coordena tentativas; índice único parcial permite várias recusas e um único estorno APPROVED por pagamento. A cobrança permanece APPROVED depois do estorno: seu resultado original não muda; a tabela refunds registra o efeito de estornar. Recusa de negócio é retorno persistido; falha inesperada/resultado inválido ou erro posterior provoca rollback local. `flush` não confirma a transação do chamador. A espera de lock é limitada a cinco segundos por aquisição, sem retry automático ou timeout global da operação.
+
+V6 cria `payments` e `refunds`, com FKs por ID, valores positivos exatos em BRL, estados/datas e versão. Módulo financeiro não importa entidades/repositories de pedidos, não altera pedido/estoque e confia na futura orquestração para titularidade, elegibilidade e igualdade entre valor cobrado e total. O estorno copia o valor do pagamento e não aceita quantia arbitrária. SQL privilegiado ainda pode burlar regras entre tabelas; CHECKs/FKs/índices não equivalem a auditoria financeira inviolável. Não há taxas, parcelas, estorno parcial ou retry de pagamento recusado no mesmo pedido.
+
+Uma implementação externa pode mapear os comandos da interface, mas o contrato atual só representa decisões finais imediatas. Resposta perdida após cobrança exige resultado desconhecido, idempotência do provedor, webhooks, autenticação e reconciliação. Não substituir o simulador por uma chamada remota lenta sob estes locks. Rollback não desfaz efeito externo; UUID gerado numa transação abortada pode mudar no retry. Essas limitações orientarão a V2. Detalhes: [ADR 0009](docs/adr/0009-processador-financeiro-e-simulador.md).
+
+## Compra transacional — etapa 9
+
+`POST /api/v1/orders` exige JWT, `Content-Type: application/json` e header obrigatório `Idempotency-Key` UUID. O corpo aceita somente produtos/quantidades, de 1 a 100 produtos distintos; não aceita preço, total, titular ou resultado do pagamento:
+
+```json
+{"items":[{"productId":"UUID_DO_PRODUTO","quantity":2}]}
+```
+
+Exemplo no PowerShell, com um produto real abastecido e o token do login em `$accessToken`:
+
+```powershell
+$purchaseKey = [Guid]::NewGuid().ToString()
+$purchaseHeaders = @{ Authorization = "Bearer $accessToken"; 'Idempotency-Key' = $purchaseKey }
+$purchaseBody = @{ items = @(@{ productId = 'UUID_DO_PRODUTO'; quantity = 2 }) } | ConvertTo-Json -Depth 4
+Invoke-WebRequest -Method Post -Uri http://localhost:8080/api/v1/orders -Headers $purchaseHeaders -ContentType application/json -Body $purchaseBody
+```
+
+Para reenviar por perda de resposta, reutilize `$purchaseHeaders` e `$purchaseBody`; não gere outra chave. Uma nova intenção de compra recebe nova chave. Mesma chave usada por contas diferentes tem escopos independentes; chaves diferentes podem comprar os mesmos itens novamente.
+
+A resposta 201 contém `order` (detalhe com snapshots) e `payment` (recibo). Aprovação resulta em CONFIRMED/APPROVED e redução definitiva do disponível. Recusa também retorna 201 porque registra pedido CANCELED/pagamento DECLINED, devolvendo as unidades na mesma transação. `Location` aponta para `/api/v1/orders/{id}`, `Cache-Control` é no-store e `Idempotency-Replayed` informa false na execução ou true na reapresentação. Erros de entrada/header são 400, sem autenticação 401, produto ausente 404, falta de estoque/inatividade/conflito de chave ou espera excedida 409; falha inesperada é 500 seguro e rollback local.
+
+Uma transação READ_COMMITTED coordena reivindicação da chave, bloqueio/reserva, snapshots, pedido, pagamento simulado, confirmação ou devolução/cancelamento e recibo. Preços são os do banco sob o protocolo de inventory. Não há acesso a repositories ou entidades de outros módulos. Um erro posterior ao pagamento/flush também desfaz estoque, pedido, pagamento e chave locais; recusa comercial é registrada e confirmada, não tratada como exceção de sistema.
+
+V7 cria `purchase_requests`: chave composta por usuário/UUID, conteúdo canônico, pedido e JSON original. Os produtos são ordenados por ID antes da comparação; inverter a lista ou mudar espaços/ordem de campos do JSON não cria nova compra. Comparação usa texto completo, sem hash, pois o conteúdo limitado cabe em 5.000 caracteres. Mesmo conteúdo retorna status/body/Location originais; conteúdo diferente com chave confirmada retorna 409, sem novos efeitos.
+
+Após um SELECT inicial, `INSERT ... ON CONFLICT DO NOTHING` deixa o índice único decidir quem executa. Um concorrente aguarda a primeira transação; após seu commit, lê o recibo; após seu rollback, pode adquirir a chave e executar. Espera pela chave é limitada a cinco segundos por aquisição, com 409 orientando reenvio. O repository traduz especificamente lock indisponível/deadlock do PostgreSQL; não esconde outros erros SQL. READ_COMMITTED permite que a consulta seguinte veja o registro confirmado. Não existe retry automático, 202 ou endpoint de consulta de chave.
+
+Não há expiração/limpeza automática na V1: chaves e recibos são retidos junto ao histórico. Removê-los manualmente permite nova execução, portanto TTL exigirá outra política explícita. Após rollback, a chave não fica gravada e pode ser reutilizada, inclusive depois de abastecer estoque. O recibo original é uma fotografia da compra, não o estado atual: eventual cancelamento futuro não mudará o replay; use GET do pedido para a situação atual. Mudanças de formato da API precisarão considerar recibos antigos.
+
+Custos: JSON duplicado, retenção crescente e locks durante o simulador local. Os cinco segundos são limite por aquisição, não timeout total da transação/lote. Não há identificação automática de intenção humana entre chaves distintas ou cobrança externa exatamente uma vez. Um provedor real exige outra coordenação e resultados desconhecidos; rollback local não desfaz cobrança externa. Etapas 12/13 aprofundarão concorrência/idempotência, mantendo as proteções já entregues. Decisão: [ADR 0010](docs/adr/0010-compra-atomica-e-idempotencia.md).
+
 ## Banco, volume e migrações
 
 O serviço `postgres` usa `postgres:18.7-bookworm`. A porta 5433 do host encaminha para 5432 no container e só é publicada em loopback. O volume `orderflow_postgres_data`, montado em `/var/lib/postgresql`, preserva os arquivos do PostgreSQL quando o container é recriado. O healthcheck indica que o servidor aceita conexões; a aplicação ainda precisa validar credenciais e schema.
@@ -220,7 +297,7 @@ Os valores de `-U` e `-d` acima correspondem ao `.env.example`; ajuste-os se mud
 
 Variáveis de usuário, senha e banco inicializam um volume vazio. Alterar o `.env` depois não altera a senha do usuário já criado no PostgreSQL. Trate a mudança no banco e atualize a aplicação; não apague o volume como solução automática.
 
-Flyway é o único mecanismo que altera o schema. Hibernate usa `ddl-auto=validate`; Open Session in View e scripts automáticos `schema.sql`/`data.sql` ficam desativados. V1 cria usuários/índice; V2 adiciona `enabled`; V3 cria produtos, preço e versão; V4 adiciona saldo disponível e CHECK não negativo. `flyway_schema_history` registra a aplicação. Migrações aplicadas devem ser preservadas; alterações recebem novos arquivos.
+Flyway é o único mecanismo que altera o schema. Hibernate usa `ddl-auto=validate`; Open Session in View e scripts automáticos `schema.sql`/`data.sql` ficam desativados. V1 cria usuários/índice; V2 adiciona `enabled`; V3 cria produtos, preço e versão; V4 adiciona saldo disponível e CHECK não negativo; V5 cria pedidos e itens históricos; V6 cria pagamentos e tentativas de estorno; V7 cria o registro de idempotência de compra. `flyway_schema_history` registra a aplicação. Migrações aplicadas devem ser preservadas; alterações recebem novos arquivos.
 
 O volume local não substitui backup. O usuário inicial do container é administrativo e foi reutilizado na aplicação por simplicidade local; ambientes comerciais devem separar privilégios de aplicação e migração. `.env` não substitui gestão de segredos e a conexão local não representa configuração TLS de produção.
 
@@ -287,3 +364,40 @@ Evidências locais em `.maven-cache/stage5-build.log` e `.maven-cache/stage5-htt
 - V4 aplicada em `public` e nos testes. Schemas temporários removidos, nenhum produto/administrador de validação deixado no desenvolvimento; banco parado normalmente e volume preservado.
 
 Evidências locais: `.maven-cache/stage6-build.log`, `.maven-cache/stage6-stock.log`, `.maven-cache/stage6-http-startup.log` e `.maven-cache/stage6-public-startup.log`. Os testes podem ser executados com o comando de `clean verify` já documentado, com PostgreSQL iniciado. A verificação final reutilizou dependências locais com `--offline`, evitando consultas de metadados remotos; use essa opção apenas quando as dependências já estiverem no cache. A primeira execução identificou conflito de versão ao bloquear entidade antiga; ajustamos a expectativa ao comportamento seguro do Hibernate, documentado no ADR 0007.
+
+## Validação da etapa 7 — 2026-12-18
+
+- `clean verify` aprovado: 133 testes, sem falhas, erros ou ignorados; 111 anteriores e 22 novos de pedidos. Stack mantida, sem novas dependências.
+- Pedido/itens persistidos com total/subtotais exatos; nome/preço históricos preservados após alteração/desativação do catálogo. Total máximo de 100 itens com preço/quantidade máximos também persistiu corretamente.
+- JWT/filtros reais: cliente consulta apenas sua conta, tentativa de selecionar titular alheio por parâmetro não muda o resultado, UUID alheio recebe 404 e ADMIN consulta terceiros apenas pelas rotas administrativas.
+- Transições válidas/invalidas, datas e estado terminal verificados. Confirmação com entidade antiga não sobrescreveu cancelamento já confirmado. Falha após flush desfez pedido e itens; escrita sem transação externa foi recusada.
+- FKs, CHECKs, contratos paginados, documentação e ausência de endpoint de escrita validados. Testes mutáveis de pedidos usam schema aleatório próprio e só os serviços públicos de outros módulos para preparar usuários/produtos.
+- JAR por HTTP real: consultas própria/administrativa 200; pedido alheio 404; cliente em rota administrativa 403; página inválida 400; criação via HTTP negada. Preço histórico permaneceu 10,00 após catálogo passar para 25,00 e produto ser desativado.
+- V5 aplicada em `public`. Fixtures de pedidos do probe foram inseridas por SQL somente em seu schema temporário; não são compras nem ficaram no desenvolvimento. Schemas temporários removidos e PostgreSQL parado normalmente, com volume preservado.
+
+Evidências locais: `.maven-cache/stage7-orders.log`, `.maven-cache/stage7-build.log`, `.maven-cache/stage7-http-startup.log` e `.maven-cache/stage7-public-startup.log`. Use `clean verify` com PostgreSQL ativo; a validação desta máquina utilizou `--offline` e cache já preenchido, como na etapa 6.
+
+## Validação da etapa 8 — 2026-12-18
+
+- `clean verify` aprovado: 162 testes, sem falhas, erros ou ignorados; 133 anteriores e 29 novos. Stack/dependências mantidas.
+- Quatro combinações do simulador testadas pela interface. Dois testes adicionais comprovaram a configuração/injeção real do Spring e registros no PostgreSQL, sem mock: cobrança recusada e estorno aprovado de uma cobrança preparada como fixture.
+- 23 casos de integração com `@MockitoBean` controlaram resultados/falhas da interface: aprovação, recusa persistida, repetição, valor divergente, elegibilidade e estorno integral com referência original. Pedido e estoque permaneceram sob responsabilidade dos seus módulos.
+- Disputas reais confirmadas por `pg_blocking_pids`: somente uma chamada ao processador para cobrar o mesmo pedido e somente um estorno aprovado após chamadas concorrentes. Timeout não criou tentativa. Índice parcial, unicidade, FKs e CHECKs foram exercitados também por SQL.
+- Falhas inesperadas/resultado nulo e erro posterior ao flush desfizeram registros locais. Os testes não afirmam desfazer efeitos de um provedor externo. As operações exigiram transação externa e recusas comerciais permaneceram como resultados.
+- V6 aplicada em `public`; JAR iniciou validando o schema. HTTP real confirmou 403 para rotas financeiras avulsas, OpenAPI sem essas rotas e consultas de pedidos/titularidade/histórico preservadas. Operações financeiras foram verificadas por integração, pois ainda não existe fluxo de compra HTTP.
+- Schemas temporários removidos, nenhum pagamento/estorno de validação deixado no desenvolvimento; PostgreSQL parado com volume preservado.
+
+Evidências locais: `.maven-cache/stage8-payments-fixed.log`, `.maven-cache/stage8-build.log`, `.maven-cache/stage8-http-startup.log` e `.maven-cache/stage8-public-startup.log`. A primeira execução identificou uma falha na preparação dos mocks, corrigida antes da validação final. Use `clean verify` com banco ativo; esta máquina reutilizou cache preenchido com `--offline`.
+
+## Validação da etapa 9 — 2026-12-18
+
+- `clean verify` aprovado: 197 testes, sem falhas, erros ou ignorados. São 162 anteriores, 34 casos de compra e um fluxo de compra recusada com simulador real configurado. Nenhuma nova dependência.
+- Compra completa verificou autenticação/titularidade, preço/total do banco, snapshots, saldo e persistência conjunta. Recusa preservou pagamento/pedido cancelado e devolveu unidades; erro do processador e falha posterior ao pagamento/flush desfizeram todos os registros e a chave.
+- Validação cobriu chave ausente/inválida, DTOs, produtos repetidos, quantidades/JSON inválidos, preço/titular indevidos, limite de 100 itens e quantidade máxima. Produtos ausentes/inativos/sem saldo não deixaram compra parcial.
+- Reenvio retornou o mesmo body/Location, inclusive após preço/nome/atividade mudarem, sem nova cobrança. Mesma chave com conteúdo diferente recebeu 409; mesma chave entre usuários foi independente e chaves distintas geraram compras distintas.
+- PostgreSQL real, com espera conferida por `pg_blocking_pids`: mesma chave simultânea com uma cobrança, conteúdo divergente após espera, última unidade entre compradores, espera seguida de rollback do primeiro, timeout 409 e preço/nome revalidados após alteração administrativa.
+- Timeout JDBC inicialmente chegou como SQLSTATE 55P03 não classificado. O repository agora o traduz, junto ao deadlock de lock, sem converter erros SQL não relacionados. A validação final comprovou 409 e replay posterior. Comparação monetária em teste considera valor numérico, não escala do parser JSON.
+- JAR por HTTP real: compra aprovada 201, replay 201/body idêntico, quantidade diferente na mesma chave 409, compras simultâneas na mesma chave sem duplicação, recusa 201 com pedido CANCELED/pagamento DECLINED e saldo reposto. Header ausente 400, sem login 401 e OpenAPI 200. O probe confirmou dois pedidos aprovados, um recusado e três recibos.
+- V7 aplicada em `public`. Schemas temporários removidos, nenhum recibo de validação deixado no desenvolvimento; PostgreSQL parado com volume preservado.
+
+Evidências locais: `.maven-cache/stage9-purchase-fixed.log`, `.maven-cache/stage9-build.log`, `.maven-cache/stage9-approved-startup.log` e `.maven-cache/stage9-declined-startup.log`. Use `clean verify` com PostgreSQL ativo; nesta máquina foi usado cache preenchido com `--offline`. O probe usa produtos/contas temporários e a própria API de compra, sem inserir pedidos financeiros por SQL.
