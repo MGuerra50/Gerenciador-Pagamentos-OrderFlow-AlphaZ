@@ -2,11 +2,11 @@
 
 API de pedidos e pagamentos simulados para aprendizado e portfólio. A V1 será um monólito modular em Spring Boot com PostgreSQL. O roteiro completo está em [ETAPAS-V1.txt](../ETAPAS-V1.txt).
 
-## Base atual — etapa 11
+## Base atual — etapa 12
 
 Java 25, Spring Boot 4.2.0 e Maven 3.10.2 pelo Wrapper. O ambiente verificado usa Oracle JDK 25.0.2. As bibliotecas de produção e teste usam as versões gerenciadas pelo Spring Boot.
 
-Dependências atuais: Web MVC, DevTools, Web MVC Test, JPA/Hibernate, PostgreSQL, Flyway, Bean Validation, Spring Security, Security OAuth2 Resource Server e springdoc-openapi. Cadastro, login JWT, própria conta, catálogo, estoque, pedidos, pagamentos simulados, compra idempotente, cancelamento e consultas filtradas/histórico financeiro estão implementados; não há credencial administrativa padrão. A etapa 11 reutiliza a stack e o schema existentes, sem dependências ou migrações novas.
+Dependências atuais: Web MVC, DevTools, Web MVC Test, JPA/Hibernate, PostgreSQL, Flyway, Bean Validation, Spring Security, Security OAuth2 Resource Server e springdoc-openapi. Cadastro, login JWT, própria conta, catálogo, estoque, pedidos, pagamentos simulados, compra idempotente, cancelamento e consultas filtradas/histórico financeiro estão implementados; não há credencial administrativa padrão. A etapa 12 aprofunda a validação de concorrência e a comparação de alternativas; mantém o protocolo de produção, a stack e o schema existentes, sem dependências ou migrações novas.
 
 Persistência verificada com PostgreSQL 18.7, Hibernate 7.4.15.Final, Flyway 12.11.0 e driver JDBC 42.7.14, sem sobrescrever versões gerenciadas pelo Boot. O Docker Engine 29.1.3 e o Compose 5.0.0 já estão disponíveis no Ubuntu/WSL desta máquina.
 
@@ -200,7 +200,7 @@ Edição/desativação, adição, ajuste, reserva e devolução compartilham `Pr
 
 O disponível fica na linha do produto para coordenar preço, atividade e saldo com um único protocolo. A desvantagem é contenção: editar uma descrição também espera uma movimentação. `@Version` continua protegendo contra entidade antiga no contexto JPA; erro resulta em rollback, não refresh/retry automático. O flush antes dos locks preserva alterações anteriores na mesma transação, mas também pode antecipar execução de SQL pendente sem confirmar a transação.
 
-Não há registro de cada movimentação, identificação do pedido dono da reserva, expiração, depósitos ou estoque fracionário. Reserva é redução do disponível para uma transação local imediata; não é carrinho com prazo. Devolução não identifica sozinha sua origem nem impede duplicidade: pedidos/cancelamentos deverão autorizar e controlar sua repetição. Incrementos também podem duplicar após perda de resposta e reenvio. Locks/constraints não corrigem contagens físicas erradas ou SQL direto que ignore o protocolo. A etapa 12 aprofundará alternativas/testes; pagamentos remotos e reservas distribuídas exigirão redesenho na V2. Decisão completa: [ADR 0007](docs/adr/0007-estoque-transacoes-e-bloqueios.md).
+Não há registro de cada movimentação, identificação do pedido dono da reserva, expiração, depósitos ou estoque fracionário. Reserva é redução do disponível para uma transação local imediata; não é carrinho com prazo. Devolução não identifica sozinha sua origem nem impede duplicidade: pedidos/cancelamentos autorizam e controlam sua repetição. Incrementos também podem duplicar após perda de resposta e reenvio. Locks/constraints não corrigem contagens físicas erradas ou SQL direto que ignore o protocolo. A etapa 12 aprofundou alternativas/testes; pagamentos remotos e reservas distribuídas exigirão redesenho na V2. Decisão completa: [ADR 0007](docs/adr/0007-estoque-transacoes-e-bloqueios.md).
 
 ## Pedidos — etapa 7
 
@@ -330,6 +330,26 @@ OrderFinancialService verifica titularidade/existência no repository de pedidos
 Specifications montam somente filtros informados. Não adicionamos biblioteca de consultas, índice ou migração: os índices anteriores atendem alguns caminhos de criação/titular/pagamento. Busca contém com lower/LIKE, novas ordenações, contagem e offsets grandes podem custar scans/sorts; tamanho da página limita a resposta, não o esforço total do banco. Medir volume/planos antes de criar índices adicionais ou busca especializada.
 
 Paginação não congela os dados entre chamadas: compras, cancelamentos ou estornos novos podem mudar posições/contagens entre páginas. Histórico não é auditoria inviolável nem conciliação bancária. Retenção, extrato global, exportação, cursor e consistência entre recursos exigem requisitos próprios. Decisão completa: [ADR 0012](docs/adr/0012-consultas-filtros-e-historico-financeiro.md).
+
+## Concorrência: revisão e alternativas — etapa 12
+
+Mantemos READ_COMMITTED, bloqueios pessimistas antes da validação do lote e @Version como proteção complementar. O protocolo já usado por catálogo/estoque/compra/cancelamento não precisou de alteração nesta etapa. Novos testes estão em `src/test/java/com/alphaz/orderflow/order/ConcurrencyIntegrationTests.java`; usam PostgreSQL real, schema aleatório próprio e `pg_blocking_pids` para confirmar esperas.
+
+Compra bloqueia todos os produtos em ordem textual de UUID antes de revalidar atividade/saldo e persistir pedido/pagamento. Cancelamento bloqueia pedido existente, pagamento e depois o lote de produtos ordenado. A compra cria seu pedido novo, sem inverter o lock de um pedido antigo. Índices/FKs/outros fluxos podem acrescentar locks implícitos: essa disciplina reduz ciclos conhecidos e não promete eliminar todo deadlock.
+
+Retorno de método interno e flush não liberam locks de uma transação externa ainda aberta. Eles duram até o commit/rollback externo; uma leitura comum em outra conexão continua vendo o saldo confirmado anterior. Outro produto pode ser movimentado enquanto a linha disputada está bloqueada. O teste parametrizado mostra tanto commit quanto rollback depois de a compra/cancelamento interna já ter retornado.
+
+Timeout no segundo produto de uma compra/cancelamento precisa desfazer todos os efeitos locais e liberar também os locks anteriores. O limite de cinco segundos é por aquisição, não prazo total do lote, da chamada financeira ou da requisição; espera por conexão no pool é outra fila. Conflitos continuam com Problem Details 409 e sem retry automático. Nova tentativa requer consultar/reconciliar o resultado e respeitar o contrato de idempotência da operação.
+
+Comparamos três estratégias:
+
+- **Pessimista:** espera antes de alterar o produto; facilita coordenar saldo, atividade, preço e lote. Custa contenção e conexão ocupada. É a escolha mantida na V1.
+- **Otimista:** @Version rejeita a gravação antiga; evita bloqueio explícito antecipado e pode servir quando conflitos são raros. Exige descartar trabalho perdedor e não executar um efeito externo irreversível antes de resolver a disputa. Uma política de repetição precisa de transações novas e limite.
+- **UPDATE condicional:** `UPDATE ... SET available_quantity = available_quantity - 1, version = version + 1 WHERE id = ? AND active AND available_quantity >= 1` pode resolver um decremento simples em um comando. Também adquire lock, espera e reavalia a condição depois da espera. Zero linhas não explica sozinho se faltou produto, atividade ou saldo. Lote, snapshots, versão/datas e contexto JPA ainda exigem coordenação. O experimento fica somente no teste, sem criar uma compra comercial ou novo repository de produção.
+
+Outro experimento usa SQL em ordem invertida deliberadamente, somente no schema de teste, para produzir deadlock: um participante recebe SQLSTATE 40P01 e sua transação inteira é desfeita. Verificamos a tradução pelo Spring e o handler 409 existente; não adicionamos endpoint adverso para provocar deadlock em produção.
+
+Esses cenários verificam invariantes, não capacidade de produção. Antes de trocar a estratégia, medir tempo de transação, espera por lock/pool, conflitos, deadlocks e carga representativa. Não há promessa de justiça, p95/p99 ou throughput. Chamadas de provedor externo lentas prolongariam locks e não seriam desfeitas pelo rollback: V2 exige reservas com estado/expiração, resultados financeiros desconhecidos e reconciliação. Decisão, alternativas e critérios de revisão: [ADR 0013](docs/adr/0013-revisao-do-protocolo-de-concorrencia.md).
 
 ## Banco, volume e migrações
 
@@ -478,3 +498,16 @@ Evidências locais: `.maven-cache/stage10-cancellation-fixed.log`, `.maven-cache
 - Probe conferiu três pedidos cancelados, três estornos aprovados e uma recusa; estoque final 5 no produto desativado e 4 no ativo. Schema temporário removido, nenhum schema de teste restante e sete migrações válidas em public. PostgreSQL parado normalmente, preservando o volume.
 
 Evidências locais: `.maven-cache/stage11-history.log`, `.maven-cache/stage11-build.log`, `.maven-cache/stage11-public-startup.log`, `.maven-cache/stage11-refused-startup.log` e `.maven-cache/stage11-approved-startup.log`. Probe local em `.maven-cache/verify-stage11.ps1`, com contas temporárias e operações pela API. Use `clean verify` com banco ativo; nesta máquina foi reutilizado cache preenchido com `--offline`.
+
+## Validação da etapa 12 — 2026-12-19
+
+- `clean verify` aprovado: 265 testes, sem falhas, erros ou ignorados; 255 anteriores e 10 novos casos de concorrência. Código de produção, stack, schema e endpoints mantidos.
+- Retorno de serviço interno e flush não liberaram o lock antes do fim da transação externa. Commit/rollback tiveram saldos e registros comerciais esperados; leituras comuns viram apenas os dados confirmados e produto independente pôde ser movimentado.
+- Compras de dois produtos em ordem inversa aguardaram no PostgreSQL e produziram um vencedor para a última unidade de cada. Oito compras distintas disputando saldos três/cinco produziram três aprovações, cinco conflitos e saldos zero/dois, sem registros comerciais parciais.
+- Compra aguardando devolução de dois produtos usou apenas estoque confirmado: cancelamento com commit liberou a compra; rollback manteve saldo anterior e recusou-a. Pagamentos/estornos/estados foram conferidos no banco.
+- Timeout no segundo produto recebeu Problem Details 409. Na compra, não houve chamada ao processador nem chave/pedido parcial; no cancelamento, houve uma simulação de estorno, cujo registro local foi desfeito. Locks anteriores de produto/pedido/pagamento foram liberados e a nova tentativa funcionou. Isso não promete desfazer um estorno externo.
+- Deadlock deliberado por SQL fora da ordem do protocolo abortou um participante com SQLSTATE 40P01, sem incremento parcial; o outro confirmou. Verificadas tradução pelo Spring e resposta do handler 409, sem criar endpoint adverso. UPDATE condicional de laboratório afetou uma linha e depois zero após espera, demonstrando reavaliação sem substituir o fluxo comercial.
+- JAR por HTTP com simulador real: oito compras distintas de dois produtos em ordens alternadas, três respostas 201 e cinco 409. Seis cancelamentos concorrentes dos três pedidos retornaram 200, com três IDs únicos de estorno e saldos restaurados para três/cinco. As chamadas HTTP foram sobrepostas; a confirmação explícita de espera por lock está nos testes com `pg_blocking_pids`.
+- SQL confirmou três pedidos cancelados, três pagamentos aprovados, três estornos aprovados e três recibos. Schema do probe removido, nenhum schema temporário restante e sete migrações válidas em public. PostgreSQL parado normalmente com volume preservado.
+
+Evidências locais: `.maven-cache/stage12-concurrency.log`, `.maven-cache/stage12-build.log`, `.maven-cache/stage12-http.log` e `.maven-cache/stage12-http-startup.log`. Probe em `.maven-cache/verify-stage12.ps1`, somente com contas/produtos temporários e fluxos da API. Para executar apenas o aprofundamento com PostgreSQL ativo: `.\mvnw.cmd -Dtest=ConcurrencyIntegrationTests test`. Nesta máquina, a execução usou cache preenchido com `--offline` e repository isolado. Esses testes não são benchmark de carga nem prova de ausência universal de deadlocks.
