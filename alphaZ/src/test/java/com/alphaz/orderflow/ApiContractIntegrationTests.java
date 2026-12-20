@@ -213,6 +213,14 @@ class ApiContractIntegrationTests extends PostgresIntegrationTest {
     }
 
     @Test
+    void rootRedirectsToSwaggerUiAndNonGetRootRemainsDenied() throws Exception {
+        mockMvc.perform(get("/")).andExpect(status().isFound())
+                .andExpect(header().string(HttpHeaders.LOCATION, "/swagger-ui/index.html"));
+        mockMvc.perform(post("/")).andExpect(status().isUnauthorized());
+        mockMvc.perform(post("/").header(HttpHeaders.AUTHORIZATION, adminToken)).andExpect(status().isForbidden());
+    }
+
+    @Test
     void publicHealthExposesOnlyStatusAndManagementInternalsRemainDenied() throws Exception {
         for (String endpoint : List.of("/actuator/health", "/actuator/health/liveness", "/actuator/health/readiness")) {
             mockMvc.perform(get(endpoint)).andExpect(status().isOk())
