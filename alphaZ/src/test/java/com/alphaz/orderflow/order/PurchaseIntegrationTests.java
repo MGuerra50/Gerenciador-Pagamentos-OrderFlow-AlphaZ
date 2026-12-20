@@ -3,10 +3,12 @@ package com.alphaz.orderflow.order;
 import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -48,6 +50,7 @@ import com.alphaz.orderflow.inventory.service.ProductService;
 import com.alphaz.orderflow.inventory.service.StockService;
 import com.alphaz.orderflow.order.dto.PurchaseItemRequest;
 import com.alphaz.orderflow.order.dto.PurchaseRequest;
+import com.alphaz.orderflow.order.dto.PurchaseResult;
 import com.alphaz.orderflow.order.service.PurchaseService;
 import com.alphaz.orderflow.order.repository.PurchaseRequestRepository;
 import com.alphaz.orderflow.payment.api.PaymentProcessor;
@@ -55,6 +58,7 @@ import com.alphaz.orderflow.payment.api.ProcessingResult;
 import com.alphaz.orderflow.payment.api.ProcessingStatus;
 import com.alphaz.orderflow.shared.exception.ConflictException;
 import com.alphaz.orderflow.support.JwtTestKeys;
+import com.alphaz.orderflow.support.PostgresIntegrationTest;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
@@ -67,7 +71,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @ActiveProfiles("test")
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
-class PurchaseIntegrationTests {
+class PurchaseIntegrationTests extends PostgresIntegrationTest {
 
     private static final String TEST_SCHEMA = "orderflow_purchase_it_" + UUID.randomUUID().toString().replace("-", "");
     @Autowired private MockMvc mockMvc;
@@ -516,6 +520,200 @@ class PurchaseIntegrationTests {
         mockMvc.perform(get("/v3/api-docs")).andExpect(status().isOk())
                 .andExpect(jsonPath("$.paths['/api/v1/orders'].post.responses['201'].content['application/json'].schema['$ref']").value("#/components/schemas/PurchaseResponse"))
                 .andExpect(jsonPath("$.paths['/api/v1/orders'].post.parameters[?(@.name=='Idempotency-Key')].required").value(org.hamcrest.Matchers.hasItem(true)));
+    }
+
+    @Test
+    void concurrentEquivalentJsonUsesCanonicalItemsAndReturnsOriginalReceipt() throws Exception {
+        UUID firstProduct = product("Primeiro", "10.00", 3);
+        UUID secondProduct = product("Segundo", "2.00", 3);
+        UUID key = UUID.randomUUID();
+        var entered = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        var pid = new CompletableFuture<Integer>();
+        when(processor.charge(any())).thenAnswer(invocation -> { entered.countDown(); await(release); return decision(true); });
+        String reorderedJson = """
+                { "items": [
+                    { "quantity": 1, "productId": "%s" },
+                    { "quantity": 2, "productId": "%s" }
+                ] }
+                """.formatted(secondProduct.toString().toUpperCase(Locale.ROOT), firstProduct.toString().toUpperCase(Locale.ROOT));
+        try (var executor = Executors.newFixedThreadPool(2)) {
+            var original = executor.submit(() -> purchases.purchase(customerId, key, request(firstProduct, 2, secondProduct, 1)));
+            try {
+                assertTrue(entered.await(5, TimeUnit.SECONDS));
+                var repeated = executor.submit(() -> transaction().execute(status -> {
+                    pid.complete(jdbc.queryForObject("SELECT pg_backend_pid()", Integer.class));
+                    try {
+                        return mockMvc.perform(post("/api/v1/orders").header(HttpHeaders.AUTHORIZATION, customerToken)
+                                        .header("Idempotency-Key", key.toString().toUpperCase(Locale.ROOT))
+                                        .contentType(MediaType.APPLICATION_JSON).content(reorderedJson))
+                                .andExpect(status().isCreated()).andExpect(header().string("Idempotency-Replayed", "true")).andReturn();
+                    } catch (Exception exception) { throw new IllegalStateException(exception); }
+                }));
+                waitForBlock(pid.get(5, TimeUnit.SECONDS));
+                release.countDown();
+                var receipt = original.get(10, TimeUnit.SECONDS);
+                var replay = repeated.get(10, TimeUnit.SECONDS).getResponse();
+                assertEquals(receipt.responseBody(), replay.getContentAsString());
+                assertEquals("/api/v1/orders/" + receipt.orderId(), replay.getHeader("Location"));
+            } finally { release.countDown(); }
+        }
+        assertEquals(1, count("purchase_requests"));
+        assertEquals(1, count("orders"));
+        assertEquals(1, stock.find(firstProduct).availableQuantity());
+        assertEquals(2, stock.find(secondProduct).availableQuantity());
+        verify(processor, times(1)).charge(any());
+    }
+
+    @Test
+    void sameKeyForDifferentOwnersCanProcessAtTheSameTime() throws Exception {
+        UUID firstProduct = product("Primeiro", "10.00", 2);
+        UUID secondProduct = product("Segundo", "10.00", 2);
+        UUID key = UUID.randomUUID();
+        var entered = new CountDownLatch(2);
+        var release = new CountDownLatch(1);
+        when(processor.charge(any())).thenAnswer(invocation -> { entered.countDown(); await(release); return decision(true); });
+        try (var executor = Executors.newFixedThreadPool(2)) {
+            var first = executor.submit(() -> purchases.purchase(customerId, key, request(firstProduct, 1)));
+            var second = executor.submit(() -> purchases.purchase(otherId, key, request(secondProduct, 1)));
+            try { assertTrue(entered.await(5, TimeUnit.SECONDS)); } finally { release.countDown(); }
+            assertNotEquals(first.get(10, TimeUnit.SECONDS).orderId(), second.get(10, TimeUnit.SECONDS).orderId());
+        }
+        assertEquals(2, jdbc.queryForObject("SELECT count(*) FROM purchase_requests WHERE idempotency_key = ?", Integer.class, key));
+        assertEquals(2, count("payments"));
+        assertEquals(1, stock.find(firstProduct).availableQuantity());
+        assertEquals(1, stock.find(secondProduct).availableQuantity());
+        verify(processor, times(2)).charge(any());
+    }
+
+    @Test
+    void simultaneousEquivalentAndDifferentPayloadsShareOneWinnerWithoutOverwritingReceipt() throws Exception {
+        UUID id = product("Produto", "10.00", 10);
+        UUID key = UUID.randomUUID();
+        var entered = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        when(processor.charge(any())).thenAnswer(invocation -> { entered.countDown(); await(release); return decision(true); });
+        var waiters = new ArrayList<Future<PurchaseResult>>();
+        try (var executor = Executors.newFixedThreadPool(5)) {
+            var first = executor.submit(() -> purchases.purchase(customerId, key, request(id, 2)));
+            try {
+                assertTrue(entered.await(5, TimeUnit.SECONDS));
+                for (int quantity : List.of(2, 3, 2, 4)) {
+                    var pid = new CompletableFuture<Integer>();
+                    waiters.add(executor.submit(() -> transaction().execute(status -> {
+                        pid.complete(jdbc.queryForObject("SELECT pg_backend_pid()", Integer.class));
+                        return purchases.purchase(customerId, key, request(id, quantity));
+                    })));
+                    waitForBlock(pid.get(5, TimeUnit.SECONDS));
+                }
+                release.countDown();
+                var original = first.get(10, TimeUnit.SECONDS);
+                int replays = 0;
+                int conflicts = 0;
+                for (var waiter : waiters) {
+                    try {
+                        var result = waiter.get(10, TimeUnit.SECONDS);
+                        assertTrue(result.replayed());
+                        assertEquals(original.responseBody(), result.responseBody());
+                        replays++;
+                    } catch (java.util.concurrent.ExecutionException exception) {
+                        assertInstanceOf(ConflictException.class, exception.getCause()); conflicts++;
+                    }
+                }
+                assertEquals(2, replays);
+                assertEquals(2, conflicts);
+                assertEquals(original.responseBody(), requestRecords.find(customerId, key).orElseThrow().responseBody());
+            } finally { release.countDown(); }
+        }
+        assertEquals(8, stock.find(id).availableQuantity());
+        assertEquals(1, count("orders"));
+        assertEquals(1, count("payments"));
+        assertEquals(1, count("purchase_requests"));
+        verify(processor, times(1)).charge(any());
+    }
+
+    @Test
+    void rollbackAfterCompletingReceiptLetsWaitingDifferentPayloadBecomeNewPurchase() throws Exception {
+        UUID id = product("Produto", "10.00", 4);
+        UUID key = UUID.randomUUID();
+        var completed = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        var pid = new CompletableFuture<Integer>();
+        try (var executor = Executors.newFixedThreadPool(2)) {
+            var aborted = executor.submit(() -> transaction().execute(status -> {
+                var result = purchases.purchase(customerId, key, request(id, 1));
+                assertEquals(result.responseBody(), requestRecords.find(customerId, key).orElseThrow().responseBody());
+                completed.countDown(); await(release);
+                status.setRollbackOnly();
+                return result;
+            }));
+            try {
+                assertTrue(completed.await(5, TimeUnit.SECONDS));
+                assertTrue(requestRecords.find(customerId, key).isEmpty());
+                var waiting = executor.submit(() -> transaction().execute(status -> {
+                    pid.complete(jdbc.queryForObject("SELECT pg_backend_pid()", Integer.class));
+                    return purchases.purchase(customerId, key, request(id, 2));
+                }));
+                waitForBlock(pid.get(5, TimeUnit.SECONDS));
+                release.countDown();
+                var oldResult = aborted.get(10, TimeUnit.SECONDS);
+                var newResult = waiting.get(10, TimeUnit.SECONDS);
+                assertFalse(newResult.replayed());
+                assertNotEquals(oldResult.orderId(), newResult.orderId());
+                assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM orders WHERE id = ?", Integer.class, oldResult.orderId()));
+            } finally { release.countDown(); }
+        }
+        assertEquals(2, stock.find(id).availableQuantity());
+        assertEquals(1, count("orders"));
+        assertEquals(1, count("payments"));
+        assertEquals(1, count("purchase_requests"));
+        verify(processor, times(2)).charge(any());
+    }
+
+    @Test
+    void deferredDatabaseFailureAtCommitRemovesCompletedReceiptAndAllowsRetry() throws Exception {
+        UUID id = product("Produto", "10.00", 3);
+        UUID key = UUID.randomUUID();
+        jdbc.execute("""
+                CREATE FUNCTION reject_purchase_commit() RETURNS trigger LANGUAGE plpgsql AS $$
+                BEGIN RAISE EXCEPTION 'Falha de commit controlada' USING ERRCODE = '23514'; END; $$
+                """);
+        try {
+            jdbc.execute("""
+                    CREATE CONSTRAINT TRIGGER reject_purchase_commit AFTER INSERT ON purchase_requests
+                    DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION reject_purchase_commit()
+                    """);
+            purchase(customerToken, key, request(id, 1)).andExpect(status().isInternalServerError())
+                    .andExpect(jsonPath("$.detail").value("Não foi possível concluir a operação."))
+                    .andExpect(jsonPath("$.trace").doesNotExist()).andExpect(jsonPath("$.exception").doesNotExist());
+            verify(requestRecords).complete(eq(customerId), eq(key), any(), anyString());
+            assertNoPurchase();
+            assertEquals(3, stock.find(id).availableQuantity());
+        } finally {
+            jdbc.execute("DROP TRIGGER IF EXISTS reject_purchase_commit ON purchase_requests");
+            jdbc.execute("DROP FUNCTION reject_purchase_commit()");
+        }
+        purchase(customerToken, key, request(id, 1)).andExpect(status().isCreated())
+                .andExpect(header().string("Idempotency-Replayed", "false"));
+        assertEquals(2, stock.find(id).availableQuantity());
+        assertEquals(1, count("purchase_requests"));
+        verify(processor, times(2)).charge(any());
+    }
+
+    @Test
+    void deletingRetainedKeyOutsideApplicationRemovesProtectionAgainstAnotherPurchase() throws Exception {
+        UUID id = product("Produto", "10.00", 4);
+        UUID key = UUID.randomUUID();
+        var first = purchases.purchase(customerId, key, request(id, 1));
+        assertEquals(1, jdbc.update("DELETE FROM purchase_requests WHERE customer_id = ? AND idempotency_key = ?", customerId, key));
+        var second = purchases.purchase(customerId, key, request(id, 1));
+        assertFalse(second.replayed());
+        assertNotEquals(first.orderId(), second.orderId());
+        assertEquals(2, count("orders"));
+        assertEquals(2, count("payments"));
+        assertEquals(1, count("purchase_requests"));
+        assertEquals(2, stock.find(id).availableQuantity());
+        verify(processor, times(2)).charge(any());
     }
 
     private org.springframework.test.web.servlet.ResultActions purchase(String token, UUID key, PurchaseRequest request) throws Exception {

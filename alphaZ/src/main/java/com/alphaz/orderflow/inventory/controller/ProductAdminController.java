@@ -18,6 +18,9 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.headers.Header;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
@@ -43,7 +46,9 @@ public class ProductAdminController {
 
     @PostMapping(consumes = MediaType.APPLICATION_JSON_VALUE)
     @Operation(summary = "Cadastrar produto", description = "Preço em BRL; o produto nasce ativo.")
-    @ApiResponse(responseCode = "201", description = "Produto cadastrado")
+    @ApiResponse(responseCode = "201", description = "Produto cadastrado",
+            headers = @Header(name = "Location", description = "URI administrativa do produto criado", schema = @Schema(type = "string")),
+            content = @Content(schema = @Schema(implementation = ProductResponse.class)))
     public ResponseEntity<ProductResponse> create(@Valid @RequestBody ProductRequest request) {
         ProductResponse product = productService.create(request);
         return ResponseEntity.created(URI.create("/api/v1/admin/products/" + product.id())).body(product);
@@ -51,13 +56,17 @@ public class ProductAdminController {
 
     @PutMapping(value = "/{id}", consumes = MediaType.APPLICATION_JSON_VALUE)
     @Operation(summary = "Atualizar produto", description = "Substitui nome, descrição e preço; não reativa produtos. Conflito concorrente retorna 409.")
+    @ApiResponse(responseCode = "404", description = "Produto inexistente")
+    @ApiResponse(responseCode = "409", description = "Disputa por bloqueio ou versão concorrente; consulte o estado atual")
     public ProductResponse update(@PathVariable UUID id, @Valid @RequestBody ProductRequest request) {
         return productService.update(id, request);
     }
 
     @DeleteMapping("/{id}")
     @Operation(summary = "Desativar produto", description = "Mantém o registro. Repetir a desativação continua retornando 204.")
-    @ApiResponse(responseCode = "204", description = "Produto desativado")
+    @ApiResponse(responseCode = "204", description = "Produto desativado; sem corpo", content = @Content)
+    @ApiResponse(responseCode = "404", description = "Produto inexistente")
+    @ApiResponse(responseCode = "409", description = "Disputa por bloqueio ou versão concorrente; consulte o estado atual")
     public ResponseEntity<Void> deactivate(@PathVariable UUID id) {
         productService.deactivate(id);
         return ResponseEntity.noContent().build();
@@ -72,6 +81,7 @@ public class ProductAdminController {
 
     @GetMapping("/{id}")
     @Operation(summary = "Consultar produto para administração", description = "Permite consultar também produtos desativados.")
+    @ApiResponse(responseCode = "404", description = "Produto inexistente")
     public ProductResponse find(@PathVariable UUID id) {
         return productService.findForAdministration(id);
     }

@@ -35,6 +35,7 @@ import com.alphaz.orderflow.payment.entity.Payment;
 import com.alphaz.orderflow.payment.repository.PaymentRepository;
 import com.alphaz.orderflow.payment.simulator.SimulatedPaymentProcessor;
 import com.alphaz.orderflow.support.JwtTestKeys;
+import com.alphaz.orderflow.support.PostgresIntegrationTest;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -42,7 +43,7 @@ import static org.junit.jupiter.api.Assertions.*;
 @ActiveProfiles("test")
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
-class ConfiguredSimulatorIntegrationTests {
+class ConfiguredSimulatorIntegrationTests extends PostgresIntegrationTest {
 
     private static final String TEST_SCHEMA = "orderflow_payment_config_it_" + UUID.randomUUID().toString().replace("-", "");
     @Autowired private JdbcTemplate jdbc;

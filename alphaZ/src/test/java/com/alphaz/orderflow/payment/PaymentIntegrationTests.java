@@ -53,6 +53,7 @@ import com.alphaz.orderflow.payment.repository.PaymentRepository;
 import com.alphaz.orderflow.shared.exception.ConflictException;
 import com.alphaz.orderflow.shared.exception.NotFoundException;
 import com.alphaz.orderflow.support.JwtTestKeys;
+import com.alphaz.orderflow.support.PostgresIntegrationTest;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
@@ -65,7 +66,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @ActiveProfiles("test")
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
-class PaymentIntegrationTests {
+class PaymentIntegrationTests extends PostgresIntegrationTest {
 
     private static final String TEST_SCHEMA = "orderflow_payment_it_" + UUID.randomUUID().toString().replace("-", "");
 

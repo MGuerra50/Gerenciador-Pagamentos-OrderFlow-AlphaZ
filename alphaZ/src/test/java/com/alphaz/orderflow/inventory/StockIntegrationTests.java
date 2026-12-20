@@ -53,6 +53,7 @@ import com.alphaz.orderflow.inventory.service.StockService;
 import com.alphaz.orderflow.shared.exception.ConflictException;
 import com.alphaz.orderflow.shared.exception.NotFoundException;
 import com.alphaz.orderflow.support.JwtTestKeys;
+import com.alphaz.orderflow.support.PostgresIntegrationTest;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
@@ -63,7 +64,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @ActiveProfiles("test")
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
-class StockIntegrationTests {
+class StockIntegrationTests extends PostgresIntegrationTest {
 
     private static final String TEST_SCHEMA = "orderflow_stock_it_" + UUID.randomUUID().toString().replace("-", "");
 

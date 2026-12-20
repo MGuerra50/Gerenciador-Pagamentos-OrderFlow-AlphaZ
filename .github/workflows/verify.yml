@@ -1,0 +1,45 @@
+name: Verify V1
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: verify-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: alphaZ
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: maven
+          cache-dependency-path: alphaZ/pom.xml
+      - name: Test with disposable PostgreSQL
+        run: bash mvnw --batch-mode --no-transfer-progress clean verify
+      - name: Build runtime image
+        run: docker build --tag orderflow-api:local .
+      - name: Verify Compose and persistence
+        run: python3 scripts/smoke-compose.py --no-build
+      - name: Save test reports
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: test-reports
+          path: alphaZ/target/surefire-reports/*.xml
+          if-no-files-found: ignore
+          retention-days: 7

@@ -64,6 +64,7 @@ import com.alphaz.orderflow.payment.api.ProcessingStatus;
 import com.alphaz.orderflow.shared.exception.ApiExceptionHandler;
 import com.alphaz.orderflow.shared.exception.ConflictException;
 import com.alphaz.orderflow.support.JwtTestKeys;
+import com.alphaz.orderflow.support.PostgresIntegrationTest;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
@@ -76,7 +77,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @ActiveProfiles("test")
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
-class ConcurrencyIntegrationTests {
+class ConcurrencyIntegrationTests extends PostgresIntegrationTest {
 
     private static final String TEST_SCHEMA = "orderflow_concurrency_it_" + UUID.randomUUID().toString().replace("-", "");
     @Autowired private MockMvc mockMvc;

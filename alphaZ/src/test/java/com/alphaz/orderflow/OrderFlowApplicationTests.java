@@ -12,13 +12,14 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 
 import com.alphaz.orderflow.support.JwtTestKeys;
+import com.alphaz.orderflow.support.PostgresIntegrationTest;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @SpringBootTest
 @ActiveProfiles("test")
-class OrderFlowApplicationTests {
+class OrderFlowApplicationTests extends PostgresIntegrationTest {
 
     @DynamicPropertySource
     static void configureJwtKeys(DynamicPropertyRegistry registry) {

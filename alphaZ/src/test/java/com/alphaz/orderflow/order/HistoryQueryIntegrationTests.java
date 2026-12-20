@@ -50,6 +50,7 @@ import com.alphaz.orderflow.payment.api.ProcessingStatus;
 import com.alphaz.orderflow.payment.entity.Payment;
 import com.alphaz.orderflow.payment.entity.Refund;
 import com.alphaz.orderflow.support.JwtTestKeys;
+import com.alphaz.orderflow.support.PostgresIntegrationTest;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
@@ -62,7 +63,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @ActiveProfiles("test")
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
-class HistoryQueryIntegrationTests {
+class HistoryQueryIntegrationTests extends PostgresIntegrationTest {
 
     private static final String TEST_SCHEMA = "orderflow_history_it_" + UUID.randomUUID().toString().replace("-", "");
     @Autowired private MockMvc mockMvc;

@@ -1,6 +1,8 @@
 HELP.md
 target/
 .maven-cache/
+__pycache__/
+*.pyc
 .secrets/
 .env
 .env.*
@@ -8,7 +10,17 @@ target/
 .mvn/wrapper/maven-wrapper.jar
 !**/src/main/**/target/
 !**/src/test/**/target/
-docs/
+/docs/*
+!/docs/adr/
+/docs/adr/*
+!/docs/adr/*.md
+!/docs/API-V1.md
+!/docs/TESTING.md
+!/docs/SECURITY-REVIEW.md
+!/docs/CONTAINERS.md
+!/docs/V2-BACKLOG.md
+!/docs/VALIDATION-HISTORY.md
+!/docs/PORTFOLIO.md
 *.txt
 
 ### STS ###

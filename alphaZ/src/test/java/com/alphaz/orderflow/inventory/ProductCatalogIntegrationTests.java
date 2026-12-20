@@ -44,6 +44,7 @@ import com.alphaz.orderflow.identity.service.AdministratorProvisioner;
 import com.alphaz.orderflow.identity.service.UserService;
 import com.alphaz.orderflow.inventory.repository.ProductRepository;
 import com.alphaz.orderflow.support.JwtTestKeys;
+import com.alphaz.orderflow.support.PostgresIntegrationTest;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -63,7 +64,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @AutoConfigureMockMvc(print = MockMvcPrint.NONE)
 @ActiveProfiles("test")
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
-class ProductCatalogIntegrationTests {
+class ProductCatalogIntegrationTests extends PostgresIntegrationTest {
 
     private static final String TEST_SCHEMA = "orderflow_catalog_it_" + UUID.randomUUID().toString().replace("-", "");
 

@@ -26,7 +26,7 @@ import com.alphaz.orderflow.inventory.service.StockService;
 @RequestMapping("/api/v1/admin/products/{productId}/stock")
 @SecurityRequirement(name = "bearerAuth")
 @Tag(name = "Administração de estoque", description = "Saldo e movimentações exclusivos de ADMIN, inclusive produtos inativos")
-@ApiResponse(responseCode = "409", description = "Versão desatualizada, limite de saldo ou disputa por bloqueio; consulte o estado atual")
+@ApiResponse(responseCode = "404", description = "Produto inexistente")
 public class StockAdminController {
 
     private final StockService stockService;
@@ -43,12 +43,14 @@ public class StockAdminController {
 
     @PostMapping(value = "/additions", consumes = MediaType.APPLICATION_JSON_VALUE)
     @Operation(summary = "Adicionar unidades ao saldo atual", description = "Incremento positivo sob bloqueio. Repetir a requisição adiciona novamente; não há idempotência nesta operação.")
+    @ApiResponse(responseCode = "409", description = "Limite de saldo ou disputa por bloqueio; consulte o estado atual")
     public StockResponse add(@PathVariable UUID productId, @Valid @RequestBody StockAdditionRequest request) {
         return stockService.add(productId, request);
     }
 
     @PutMapping(consumes = MediaType.APPLICATION_JSON_VALUE)
     @Operation(summary = "Ajustar saldo absoluto", description = "Exige quantity >= 0 e expectedVersion da consulta. Se o produto mudou, retorna 409 sem sobrescrever o saldo.")
+    @ApiResponse(responseCode = "409", description = "Versão desatualizada ou disputa por bloqueio; consulte o estado atual")
     public StockResponse adjust(@PathVariable UUID productId, @Valid @RequestBody StockAdjustmentRequest request) {
         return stockService.adjust(productId, request);
     }

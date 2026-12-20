@@ -27,7 +27,7 @@ import com.alphaz.orderflow.payment.api.RefundQueryRequest;
 @SecurityRequirement(name = "bearerAuth")
 @Tag(name = "Histórico financeiro administrativo", description = "Consulta por pedido, exclusiva de ADMIN")
 @ApiResponse(responseCode = "403", description = "Perfil ADMIN necessário")
-@ApiResponse(responseCode = "404", description = "Pedido inexistente ou pagamento ausente")
+@ApiResponse(responseCode = "404", description = "Pedido inexistente")
 public class OrderFinancialAdminController {
 
     private final OrderFinancialService financial;
@@ -36,6 +36,7 @@ public class OrderFinancialAdminController {
 
     @GetMapping("/payment")
     @Operation(summary = "Consultar pagamento para administração")
+    @ApiResponse(responseCode = "404", description = "Pedido inexistente ou pagamento ausente")
     public ResponseEntity<PaymentReceipt> payment(@PathVariable UUID id) {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(financial.findPaymentForAdministration(id));
     }

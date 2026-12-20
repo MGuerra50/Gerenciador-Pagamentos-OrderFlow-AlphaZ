@@ -15,6 +15,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.headers.Header;
 import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
@@ -42,6 +43,7 @@ public class UserController {
     @Operation(summary = "Cadastrar cliente", description = "Cria somente CUSTOMER; campos não reconhecidos são rejeitados.")
     @ApiResponses({
             @ApiResponse(responseCode = "201", description = "Cliente cadastrado",
+                    headers = @Header(name = "Location", description = "Identificador do usuário criado. Para ler a própria conta, autentique e use /api/v1/users/me; não há GET público por ID", schema = @Schema(type = "string")),
                     content = @Content(schema = @Schema(implementation = UserResponse.class))),
             @ApiResponse(responseCode = "400", description = "Dados ou JSON inválidos",
                     content = @Content(mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE,

@@ -1,6 +1,45 @@
 name: orderflow
 
 services:
+  api:
+    build:
+      context: .
+    image: orderflow-api:local
+    environment:
+      SERVER_PORT: "8080"
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-orderflow}
+      SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER:-orderflow}
+      SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:?Defina POSTGRES_PASSWORD no arquivo .env}
+      JWT_ISSUER: ${JWT_ISSUER:-https://orderflow.local}
+      JWT_AUDIENCE: ${JWT_AUDIENCE:-orderflow-api}
+      JWT_ACCESS_TOKEN_TTL: ${JWT_ACCESS_TOKEN_TTL:-PT15M}
+      JWT_PRIVATE_KEY: file:/run/secrets/jwt-private.pem
+      JWT_PUBLIC_KEY: file:/run/secrets/jwt-public.pem
+      SIMULATOR_CHARGE_APPROVED: ${SIMULATOR_CHARGE_APPROVED:-true}
+      SIMULATOR_REFUND_APPROVED: ${SIMULATOR_REFUND_APPROVED:-true}
+    ports:
+      - "127.0.0.1:${API_PORT:-8080}:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    secrets:
+      - source: jwt_private_key
+        target: jwt-private.pem
+      - source: jwt_public_key
+        target: jwt-public.pem
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "--max-time", "3", "http://localhost:8080/actuator/health/readiness"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 40s
   postgres:
     image: postgres:18.7-bookworm
     environment:
@@ -20,3 +59,9 @@ services:
 
 volumes:
   postgres_data:
+
+secrets:
+  jwt_private_key:
+    file: ${JWT_PRIVATE_KEY_FILE:-./.secrets/jwt-private.pem}
+  jwt_public_key:
+    file: ${JWT_PUBLIC_KEY_FILE:-./.secrets/jwt-public.pem}

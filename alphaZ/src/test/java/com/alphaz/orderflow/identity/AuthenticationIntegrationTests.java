@@ -61,6 +61,7 @@ import com.alphaz.orderflow.identity.dto.RegisterUserRequest;
 import com.alphaz.orderflow.identity.security.JwtProperties;
 import com.alphaz.orderflow.identity.service.AdministratorProvisioner;
 import com.alphaz.orderflow.support.JwtTestKeys;
+import com.alphaz.orderflow.support.PostgresIntegrationTest;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -81,7 +82,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 @ExtendWith(OutputCaptureExtension.class)
 @Import(AuthenticationIntegrationTests.AdminRouteConfiguration.class)
-class AuthenticationIntegrationTests {
+class AuthenticationIntegrationTests extends PostgresIntegrationTest {
 
     private static final String TEST_SCHEMA = "orderflow_auth_it_" + UUID.randomUUID().toString().replace("-", "");
     private static final String PASSWORD = "AutenticacaoTeste123!";

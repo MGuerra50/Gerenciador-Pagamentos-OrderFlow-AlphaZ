@@ -10,6 +10,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
@@ -39,6 +40,7 @@ public class ProductController {
 
     @GetMapping("/{id}")
     @Operation(summary = "Consultar produto ativo", description = "Produto inexistente ou desativado retorna 404.")
+    @ApiResponse(responseCode = "404", description = "Produto inexistente ou desativado")
     public ProductResponse find(@PathVariable UUID id) {
         return productService.findActive(id);
     }

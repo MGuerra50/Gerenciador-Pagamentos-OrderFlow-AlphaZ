@@ -60,6 +60,7 @@ import com.alphaz.orderflow.payment.api.ProcessingResult;
 import com.alphaz.orderflow.payment.api.ProcessingStatus;
 import com.alphaz.orderflow.payment.api.RefundCommand;
 import com.alphaz.orderflow.support.JwtTestKeys;
+import com.alphaz.orderflow.support.PostgresIntegrationTest;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
@@ -72,7 +73,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @ActiveProfiles("test")
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
-class CancellationIntegrationTests {
+class CancellationIntegrationTests extends PostgresIntegrationTest {
 
     private static final String TEST_SCHEMA = "orderflow_cancel_it_" + UUID.randomUUID().toString().replace("-", "");
     @Autowired private MockMvc mockMvc;

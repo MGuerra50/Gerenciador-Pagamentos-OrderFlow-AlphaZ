@@ -15,6 +15,8 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.headers.Header;
 import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
@@ -39,14 +41,19 @@ public class PurchaseController {
     }
 
     @PostMapping(consumes = MediaType.APPLICATION_JSON_VALUE, produces = MediaType.APPLICATION_JSON_VALUE)
-    @Operation(summary = "Comprar produtos", description = "Idempotency-Key é um UUID obrigatório. Mesma chave/usuário/itens retorna o recibo original; conteúdo diferente gera 409. Preços vêm do banco. Recusa de pagamento cria pedido cancelado e também retorna 201.")
+    @Operation(summary = "Comprar produtos", description = "Idempotency-Key é UUID obrigatório, com escopo por usuário/compra. Ordem dos itens não muda o conteúdo. Mesma chave/itens retorna recibo original, inclusive recusa, após mudança de preço ou cancelamento; GET mostra o estado atual. Conteúdo diferente gera 409: não o reenvie como se fosse a mesma compra. Sem expiração/limpeza automática na V1; apagar a chave remove a proteção. Rollback não guarda recibo. Preços vêm do banco; recusa cria pedido cancelado e retorna 201. Resposta incerta/timeout: aguarde e preserve chave/itens; não troque a chave automaticamente.")
     @ApiResponse(responseCode = "201", description = "Compra processada ou recibo original reapresentado",
+            headers = {
+                    @Header(name = "Location", description = "URI do pedido para consultar o estado atual", schema = @Schema(type = "string")),
+                    @Header(name = "Idempotency-Replayed", description = "true quando reapresenta recibo confirmado; false na primeira execução", schema = @Schema(type = "boolean")),
+                    @Header(name = "Cache-Control", description = "Recibo privado: no-store", schema = @Schema(type = "string")) },
             content = @Content(schema = @Schema(implementation = PurchaseResponse.class)))
     @ApiResponse(responseCode = "400", description = "Itens, JSON ou chave inválidos/ausentes")
     @ApiResponse(responseCode = "401", description = "Autenticação necessária")
     @ApiResponse(responseCode = "404", description = "Produto inexistente")
-    @ApiResponse(responseCode = "409", description = "Estoque/atividade, conflito de conteúdo ou operação em andamento; reenvie a mesma chave/conteúdo após espera")
+    @ApiResponse(responseCode = "409", description = "Estoque/atividade, conteúdo incompatível ou disputa de lock/chave. Aguarde para resultado incerto; conflito de conteúdo exige corrigir a intenção, não repetir cegamente")
     public ResponseEntity<String> purchase(@AuthenticationPrincipal Jwt jwt,
+            @Parameter(description = "UUID por intenção de compra; mantenha o valor nos reenvios", example = "ab3fbd89-98d0-4c18-9f6c-69107f99c128")
             @RequestHeader("Idempotency-Key") UUID key, @Valid @RequestBody PurchaseRequest request) {
         var result = purchases.purchase(UUID.fromString(jwt.getSubject()), key, request);
         return ResponseEntity.created(URI.create("/api/v1/orders/" + result.orderId()))
